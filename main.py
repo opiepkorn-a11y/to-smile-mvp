@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 from typing import Optional
 import json
 import os
@@ -11,7 +11,7 @@ app = FastAPI(title="To Smile AuftragsApp")
 
 
 class HinweisMail(BaseModel):
-    empfaenger: EmailStr
+    empfaenger: str
     auftrag: str
     praxis: str
     faellig: str
