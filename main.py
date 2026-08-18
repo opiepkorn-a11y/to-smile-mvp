@@ -8,6 +8,7 @@ import urllib.request
 import urllib.error
 
 app = FastAPI(title="To Smile AuftragsApp")
+# Deployment-Version: 2026-08-18 15:16 – Auftragsoberfläche
 
 
 class HinweisMail(BaseModel):
