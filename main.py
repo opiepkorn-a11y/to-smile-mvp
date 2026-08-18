@@ -20,7 +20,11 @@ class HinweisMail(BaseModel):
 
 @app.get("/api/status")
 def status():
-    return {"status": "To Smile AuftragsApp läuft"}
+    return {
+        "status": "To Smile AuftragsApp läuft",
+        "mail_aktiv": bool(os.getenv("RESEND_API_KEY")),
+        "absender_gesetzt": bool(os.getenv("HINWEIS_ABSENDER")),
+    }
 
 
 @app.post("/api/hinweis-mail")
@@ -68,7 +72,7 @@ PAGE = r'''<!doctype html>
 :root{--blue:#123a63;--cyan:#23a6b8;--bg:#f3f6f8;--red:#c73535;--orange:#d97706;--green:#16815a;--line:#dce4e9}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#193047}
 header{background:linear-gradient(135deg,var(--blue),#17637c);color:white;padding:calc(18px + env(safe-area-inset-top)) 18px 18px;position:sticky;top:0;z-index:5;box-shadow:0 3px 14px #102d4930}
-.head{max-width:980px;margin:auto;display:flex;align-items:center;justify-content:space-between}.brand{font-weight:800;font-size:22px}.brand small{display:block;font-size:12px;font-weight:500;opacity:.82;margin-top:3px}.plus{border:0;border-radius:12px;background:white;color:var(--blue);font-size:25px;width:44px;height:44px;font-weight:600}
+.head{max-width:980px;margin:auto;display:flex;align-items:center;justify-content:space-between}.brand{font-weight:800;font-size:22px}.brand small{display:block;font-size:12px;font-weight:500;opacity:.82;margin-top:3px}.mailstate{font-size:11px;margin-top:5px;font-weight:700}.plus{border:0;border-radius:12px;background:white;color:var(--blue);font-size:25px;width:44px;height:44px;font-weight:600}
 main{max-width:980px;margin:auto;padding:16px 14px 80px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:14px}.stat{background:white;border-radius:14px;padding:13px 10px;text-align:center;box-shadow:0 2px 10px #16324b12}.stat b{display:block;font-size:22px}.stat span{font-size:11px;color:#607385}.stat.due b{color:var(--orange)}.stat.late b{color:var(--red)}
 .tools{display:flex;gap:8px;margin-bottom:14px}.tools input{flex:1}.tools button{white-space:nowrap}.empty{text-align:center;background:white;border-radius:16px;padding:48px 20px;color:#657789}.empty b{display:block;color:var(--blue);font-size:18px;margin-bottom:8px}
 .card{background:white;border-radius:16px;margin:0 0 11px;padding:15px;box-shadow:0 2px 10px #16324b12;border-left:5px solid var(--cyan)}.card.late{border-left-color:var(--red)}.card.due{border-left-color:var(--orange)}.card.done{border-left-color:var(--green);opacity:.7}.row{display:flex;justify-content:space-between;gap:10px;align-items:start}.order{font-weight:800;color:var(--blue);font-size:16px}.pill{font-size:11px;padding:5px 8px;border-radius:20px;background:#e7f5f7;color:#176578;font-weight:700}.pill.late{background:#fde8e8;color:var(--red)}.pill.due{background:#fff0d7;color:#a85a00}.pill.done{background:#e1f4ec;color:var(--green)}.practice{font-weight:650;margin:8px 0 3px}.meta{font-size:13px;color:#607385;line-height:1.45}.actions{display:flex;gap:7px;margin-top:12px;flex-wrap:wrap}
@@ -77,7 +81,7 @@ input,select,textarea{width:100%;border:1px solid #cbd7df;border-radius:10px;pad
 dialog{border:0;border-radius:18px;padding:0;width:min(92vw,620px);box-shadow:0 20px 70px #10283e55}dialog::backdrop{background:#0d263b88}.modalhead{padding:17px 19px;background:var(--blue);color:white;font-size:18px;font-weight:800}.form{padding:18px}.formactions{display:flex;justify-content:flex-end;gap:9px;margin-top:18px}.toast{position:fixed;left:50%;bottom:25px;transform:translateX(-50%);background:#18354c;color:white;padding:12px 17px;border-radius:12px;z-index:20;display:none;max-width:90%;text-align:center}.toast.error{background:#9d2929}
 @media(max-width:560px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}.tools{flex-wrap:wrap}.tools input{flex-basis:100%}}
 </style></head><body>
-<header><div class="head"><div class="brand">TO SMILE <small>Aufträge & Erinnerungen</small></div><button class="plus" onclick="openForm()" aria-label="Auftrag anlegen">＋</button></div></header>
+<header><div class="head"><div class="brand">TO SMILE <small>Aufträge & Erinnerungen</small><div class="mailstate" id="mailState">Mail wird geprüft …</div></div><button class="plus" onclick="openForm()" aria-label="Auftrag anlegen">＋</button></div></header>
 <main><section class="stats"><div class="stat"><b id="openCount">0</b><span>Offen</span></div><div class="stat due"><b id="dueCount">0</b><span>Heute fällig</span></div><div class="stat late"><b id="lateCount">0</b><span>Überfällig</span></div></section>
 <div class="tools"><input id="search" placeholder="Praxis, Patient oder Auftrag suchen …" oninput="render()"><button onclick="exportCSV()">CSV Export</button><button onclick="checkMails(true)" class="mail">Hinweise senden</button></div><div id="list"></div></main>
 <dialog id="formDialog"><div class="modalhead" id="formTitle">Neuen Auftrag anlegen</div><form class="form" id="orderForm"><input type="hidden" id="editId"><div class="grid">
@@ -102,5 +106,6 @@ async function sendMail(id,manual=false){let o=orders.find(x=>x.id===id);if(!o.e
 async function checkMails(manual=false){let due=orders.filter(o=>!o.done&&o.email&&o.due<=today()&&(manual||o.mailSentDate!==today()));if(!due.length){toast('Keine fälligen Mail-Hinweise');return}for(let o of due)await sendMail(o.id,manual)}
 function exportCSV(){let rows=[['Auftrag','Praxis','Patient','Arbeit','Eingang','Fällig','Status','E-Mail','Notizen'],...orders.map(o=>[o.number,o.practice,o.patient,o.work,o.received,o.due,label(o),o.email,o.notes])];let csv=rows.map(r=>r.map(v=>'"'+String(v||'').replaceAll('"','""')+'"').join(';')).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download='to-smile-auftraege.csv';a.click()}
 function toast(msg,error=false){let t=$('toast');t.textContent=msg;t.className='toast'+(error?' error':'');t.style.display='block';setTimeout(()=>t.style.display='none',3500)}
-render();setTimeout(()=>checkMails(false),1500);
+async function checkStatus(){try{let r=await fetch('/api/status');let s=await r.json();$('mailState').textContent=s.mail_aktiv?'● Hinweis-Mail aktiv':'○ Hinweis-Mail nicht verbunden'}catch(e){$('mailState').textContent='○ Status nicht erreichbar'}}
+render();checkStatus();setTimeout(()=>checkMails(false),1500);
 </script></body></html>'''
