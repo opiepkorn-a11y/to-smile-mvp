@@ -48,7 +48,12 @@ def hinweis_mail(mail: HinweisMail):
     req = urllib.request.Request(
         "https://api.resend.com/emails",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "To-Smile-AuftragsApp/1.0",
+            "Accept": "application/json",
+        },
         method="POST",
     )
     try:
