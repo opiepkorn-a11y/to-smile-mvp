@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import sqlite3
 import sys
 import time
@@ -48,6 +49,29 @@ def sichern(ziel: Path, quelle: str | None = None, jetzt: dt.datetime | None = N
     return datei
 
 
+def fotos_sichern(ziel: Path, quelle: Path | None = None) -> int:
+    """Kopiert neue Lieferfotos nach ziel/fotos. Fotos sind unveränderlich und
+    nach ihrer Prüfsumme benannt – vorhandene Dateien werden übersprungen."""
+    quelle = quelle or Path(db_pfad()).parent / "fotos"
+    if not quelle.is_dir():
+        return 0
+    zielordner = ziel / "fotos"
+    zielordner.mkdir(parents=True, exist_ok=True)
+    neu = 0
+    for f in quelle.iterdir():
+        if f.suffix not in (".jpg", ".png") or (zielordner / f.name).exists():
+            continue
+        daten = f.read_bytes()
+        if hashlib.sha256(daten).hexdigest() != f.stem:
+            print(f"WARNUNG: Foto {f.name} hat eine falsche Prüfsumme und wird nicht gesichert.", file=sys.stderr)
+            continue
+        tmp = zielordner / (f.name + ".tmp")
+        tmp.write_bytes(daten)
+        tmp.rename(zielordner / f.name)
+        neu += 1
+    return neu
+
+
 def aufraeumen(ziel: Path, behalten_tage: int, mindestens: int = 14, heute: dt.date | None = None) -> list[Path]:
     heute = heute or dt.date.today()
     dateien = sorted(ziel.glob(f"{PRAEFIX}*.db"))
@@ -78,8 +102,9 @@ def main(argv=None) -> int:
     def lauf():
         try:
             datei = sichern(a.ziel)
+            fotos = fotos_sichern(a.ziel)
             weg = aufraeumen(a.ziel, a.behalten)
-            print(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} Sicherung OK: {datei.name}"
+            print(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} Sicherung OK: {datei.name}, {fotos} neue Fotos"
                   + (f", {len(weg)} alte gelöscht" if weg else ""), flush=True)
             return True
         except Exception as exc:

@@ -14,7 +14,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from . import druck, laborxml, mail, rechnung, xrechnung, zahlungen
+from . import auslieferung, druck, laborxml, mail, rechnung, xrechnung, zahlungen
 from .db import protokollieren, speicher_dauerhaft, transaktion, verbindung
 from .katalog import csv_importieren
 
@@ -257,7 +257,8 @@ def rechnungen():
     return [dict(z) for z in verbindung().execute(
         "SELECT r.id, r.status, r.typ, r.nummer, r.abrechnungsart, r.patient, r.auftragsnummer, "
         "r.rechnungsdatum, r.leistungsdatum, r.faellig, r.brutto, r.storno_von, r.storniert_durch, "
-        "COALESCE(json_extract(NULLIF(r.praxis_snapshot,''), '$.name'), p.name) AS praxis "
+        "COALESCE(json_extract(NULLIF(r.praxis_snapshot,''), '$.name'), p.name) AS praxis, "
+        "(SELECT COUNT(*) FROM auslieferungen a WHERE a.rechnung_id = r.id) AS fotos "
         "FROM rechnungen r LEFT JOIN praxen p ON p.id = r.praxis_id ORDER BY r.id DESC")]
 
 
@@ -506,3 +507,59 @@ def mahnung_senden(mid: int, v: Versand):
                  druck.mahnung_html(m, r).encode("utf-8"))]
     return _versenden(r["id"], "mahnung", empfaenger, f"{m['bezeichnung']} zu Rechnung {r['nummer']}",
                       _anschreiben(r, text), anhaenge)
+
+
+# ------------------------------------------------------------------ Auslieferung (Handy-App)
+
+@router.get("/ausliefern", response_class=HTMLResponse)
+def ausliefern_app():
+    return HTMLResponse((Path(__file__).parent / "ausliefern.html").read_text(encoding="utf-8"))
+
+
+@router.get("/ausliefern/manifest.json")
+def ausliefern_manifest():
+    return {
+        "name": "To Smile Auslieferung", "short_name": "Auslieferung", "start_url": "/ausliefern",
+        "scope": "/ausliefern", "display": "standalone", "background_color": "#f3f6f8", "theme_color": "#123a63",
+        "lang": "de", "icons": [{"src": "/ausliefern/icon.svg", "sizes": "any", "type": "image/svg+xml",
+                                 "purpose": "any maskable"}],
+    }
+
+
+ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" '
+        'fill="#123a63"/><path d="M96 200h208v152H96zM304 248h64l48 56v48h-112z" fill="#fff"/>'
+        '<circle cx="160" cy="364" r="30" fill="#23a6b8"/><circle cx="360" cy="364" r="30" fill="#23a6b8"/>'
+        '<text x="256" y="150" font-family="Arial" font-size="78" font-weight="700" fill="#fff" '
+        'text-anchor="middle">TO SMILE</text></svg>')
+
+
+@router.get("/ausliefern/icon.svg")
+def ausliefern_icon():
+    return Response(ICON, media_type="image/svg+xml")
+
+
+@router.get("/api/abrechnung/auslieferung/auswahl")
+def auslieferung_auswahl(q: str = ""):
+    return auslieferung.auswahl(q)
+
+
+class Liefernachweis(BaseModel):
+    foto: str
+    empfaenger: str = ""
+    bemerkung: str = ""
+
+
+@router.post("/api/abrechnung/rechnungen/{rid}/auslieferungen")
+def auslieferung_erfassen(rid: int, l: Liefernachweis, cred: Optional[HTTPBasicCredentials] = Depends(_basic)):
+    return _fach(auslieferung.erfassen, rid, l.foto, l.empfaenger, l.bemerkung, cred.username if cred else "")
+
+
+@router.get("/api/abrechnung/rechnungen/{rid}/auslieferungen")
+def auslieferungen(rid: int):
+    return auslieferung.der_rechnung(rid)
+
+
+@router.get("/api/abrechnung/auslieferungen/{aid}/foto")
+def auslieferung_foto(aid: int):
+    daten, mime = _fach(auslieferung.foto, aid)
+    return Response(daten, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})

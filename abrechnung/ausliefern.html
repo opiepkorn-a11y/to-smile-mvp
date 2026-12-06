@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#123a63">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Auslieferung">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/ausliefern/manifest.json">
+<link rel="icon" href="/ausliefern/icon.svg">
+<link rel="apple-touch-icon" href="/ausliefern/icon.svg">
+<title>To Smile Auslieferung</title>
+<style>
+:root{--blue:#123a63;--cyan:#23a6b8;--bg:#f3f6f8;--red:#c73535;--green:#16815a;--line:#dce4e9}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#193047;font-size:16px}
+header{background:linear-gradient(135deg,var(--blue),#17637c);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 16px 14px;position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px}
+header b{font-size:20px;flex:1}header small{display:block;font-size:12px;font-weight:500;opacity:.85}
+.zurueck{background:#ffffff26;border:0;color:#fff;font-size:22px;width:42px;height:42px;border-radius:12px}
+main{padding:14px 14px calc(30px + env(safe-area-inset-bottom));max-width:640px;margin:auto}
+input,textarea{width:100%;border:1px solid #cbd7df;border-radius:12px;padding:13px;font:inherit;background:#fff}
+label{font-size:13px;font-weight:700;color:#526a7d;display:block;margin:14px 0 6px}
+.karte{background:#fff;border-radius:16px;padding:14px;margin:10px 0;box-shadow:0 2px 10px #16324b12;border-left:5px solid var(--cyan);cursor:pointer}
+.karte.ok{border-left-color:var(--green)}.karte b{color:var(--blue)}.meta{font-size:14px;color:#607385;margin-top:4px;line-height:1.4}
+.pill{float:right;font-size:12px;padding:4px 9px;border-radius:20px;font-weight:700;background:#e7f5f7;color:#176578}.pill.ok{background:#e1f4ec;color:var(--green)}
+.knopf{display:block;width:100%;border:0;border-radius:14px;padding:17px;font-size:17px;font-weight:700;margin-top:14px;cursor:pointer}
+.kamera{background:var(--blue);color:#fff;font-size:19px;padding:22px}.speichern{background:var(--green);color:#fff}.speichern:disabled{opacity:.5}
+.zweit{background:#fff;color:var(--blue);border:1px solid var(--line)}
+#vorschau{width:100%;border-radius:14px;margin-top:12px;display:none;box-shadow:0 2px 12px #0002}
+.bilder{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}.bilder img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px}
+.hinweis{background:#e7f5f7;color:#165a6a;border-radius:12px;padding:12px;font-size:14px;margin-top:12px;line-height:1.45}
+.fehler{background:#fde8e8;color:#8a1f1f}
+.leer{text-align:center;color:#657789;padding:40px 10px}
+.erfolg{text-align:center;padding:40px 10px}.erfolg div{font-size:64px}
+.toast{position:fixed;left:50%;bottom:calc(25px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#18354c;color:#fff;padding:13px 18px;border-radius:12px;z-index:20;display:none;max-width:92%;text-align:center}.toast.error{background:#9d2929}
+</style></head><body>
+<header><button class="zurueck" id="zurueck" style="display:none" onclick="liste()">‹</button><b id="titel">Auslieferung<small>Liefernachweis mit Foto</small></b></header>
+<main id="inhalt"></main><div id="toast" class="toast"></div>
+<input type="file" id="kameraInput" accept="image/*" capture="environment" style="display:none">
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const datum=s=>s?new Date(s.length>10?s:s+'T12:00:00').toLocaleString('de-DE',s.length>10?{dateStyle:'short',timeStyle:'short'}:{dateStyle:'short'}):'';
+let auswahl=[],aktuell=null,foto=null,suchTimer=null;
+function toast(m,err=false){const t=$('toast');t.textContent=m;t.className='toast'+(err?' error':'');t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',err?6000:3000)}
+async function api(url,opt={}){const r=await fetch(url,{headers:{'Content-Type':'application/json'},...opt});let d=null;try{d=await r.json()}catch(e){}if(!r.ok)throw Error((d&&d.detail)||('Fehler '+r.status));return d}
+function kopf(titel,unter,zurueck){$('titel').innerHTML=`${esc(titel)}<small>${esc(unter)}</small>`;$('zurueck').style.display=zurueck?'block':'none';window.scrollTo(0,0)}
+
+// ---------- Liste
+async function liste(){aktuell=null;foto=null;kopf('Auslieferung','Arbeit auswählen',false);
+$('inhalt').innerHTML=`<input id="suche" type="search" placeholder="Praxis, Patient oder Auftragsnr. suchen …" autocomplete="off"><div id="liste"><div class="leer">Lade …</div></div>`;
+$('suche').oninput=()=>{clearTimeout(suchTimer);suchTimer=setTimeout(laden,250)};await laden()}
+async function laden(){try{auswahl=await api('/api/abrechnung/auslieferung/auswahl?q='+encodeURIComponent($('suche')?.value||''));
+$('liste').innerHTML=auswahl.map(r=>`<div class="karte ${r.fotos?'ok':''}" onclick="oeffnen(${r.id})"><span class="pill ${r.fotos?'ok':''}">${r.fotos?'✓ geliefert':'offen'}</span><b>${esc(r.praxis||'– ohne Praxis –')}</b><div class="meta">${esc(r.patient)}${r.versorgung?' · '+esc(r.versorgung):''}<br>${r.auftragsnummer?'Auftrag '+esc(r.auftragsnummer)+' · ':''}${r.nummer?'Rechnung '+esc(r.nummer):'Entwurf'}${r.fotos?'<br>Geliefert: '+datum(r.geliefert_am):''}</div></div>`).join('')||'<div class="leer">Nichts gefunden.<br><br>Im Abrechnungsprogramm zuerst einen Rechnungsentwurf zur Arbeit anlegen (z. B. über „€ Rechnung“ im Auftrag).</div>'}
+catch(e){$('liste').innerHTML=`<div class="hinweis fehler">${esc(e.message)}</div>`}}
+
+// ---------- Erfassen
+async function oeffnen(id){aktuell=auswahl.find(r=>r.id===id);foto=null;kopf(aktuell.praxis||'Auslieferung',aktuell.patient,true);
+let bisher=[];try{bisher=await api(`/api/abrechnung/rechnungen/${id}/auslieferungen`)}catch(e){}
+$('inhalt').innerHTML=`<div class="karte ${bisher.length?'ok':''}" style="cursor:default"><b>${esc(aktuell.praxis)}</b>${aktuell.ort?' <span class="meta">('+esc(aktuell.ort)+')</span>':''}<div class="meta">Patient: ${esc(aktuell.patient)}${aktuell.versorgung?'<br>'+esc(aktuell.versorgung):''}<br>${aktuell.auftragsnummer?'Auftrag '+esc(aktuell.auftragsnummer)+' · ':''}${aktuell.nummer?'Rechnung '+esc(aktuell.nummer):'Entwurf'}</div></div>
+${bisher.length?`<div class="hinweis">Bereits ${bisher.length} Liefernachweis(e):</div><div class="bilder">${bisher.map(a=>`<a href="/api/abrechnung/auslieferungen/${a.id}/foto" target="_blank"><img src="/api/abrechnung/auslieferungen/${a.id}/foto" alt="Lieferfoto"></a>`).join('')}</div>`:''}
+<button class="knopf kamera" onclick="$('kameraInput').click()">📷 Foto aufnehmen</button>
+<img id="vorschau" alt="Vorschau">
+<label>Übergeben an (Name)</label><input id="empfaenger" placeholder="z. B. Frau Meier, Empfang" autocomplete="name">
+<label>Bemerkung</label><textarea id="bemerkung" rows="2" placeholder="z. B. im Briefkasten der Praxis hinterlegt"></textarea>
+<button class="knopf speichern" id="speichern" disabled onclick="speichern()">✓ Liefernachweis speichern</button>
+<button class="knopf zweit" onclick="liste()">Abbrechen</button>
+<div class="hinweis">Das Foto wird verkleinert und ohne Standortdaten gespeichert. Bitte keine Gesichter oder Patientendaten außer der Arbeit/dem Paket fotografieren.</div>`}
+
+$('kameraInput').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+try{foto=await verkleinern(f,1600,0.8);$('vorschau').src=foto;$('vorschau').style.display='block';$('speichern').disabled=false;$('vorschau').scrollIntoView({behavior:'smooth'})}
+catch(x){toast('Foto konnte nicht gelesen werden: '+x.message,true)}};
+
+// Verkleinert das Bild und speichert es neu als JPEG – dabei gehen EXIF-Daten (GPS, Kamera) verloren.
+async function verkleinern(datei,max,qualitaet){let bild;
+try{bild=await createImageBitmap(datei,{imageOrientation:'from-image'})}catch(e){bild=await new Promise((ok,fehler)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>fehler(Error('Bildformat nicht unterstützt'));i.src=URL.createObjectURL(datei)})}
+const s=Math.min(1,max/Math.max(bild.width,bild.height));const c=document.createElement('canvas');c.width=Math.round(bild.width*s);c.height=Math.round(bild.height*s);
+c.getContext('2d').drawImage(bild,0,0,c.width,c.height);return c.toDataURL('image/jpeg',qualitaet)}
+
+async function speichern(){if(!foto)return;const k=$('speichern');k.disabled=true;k.textContent='Wird gespeichert …';
+try{await api(`/api/abrechnung/rechnungen/${aktuell.id}/auslieferungen`,{method:'POST',body:JSON.stringify({foto,empfaenger:$('empfaenger').value,bemerkung:$('bemerkung').value})});
+kopf('Gespeichert','',true);$('inhalt').innerHTML=`<div class="erfolg"><div>✅</div><h2>Liefernachweis gespeichert</h2><p>${esc(aktuell.praxis)}<br>${esc(aktuell.patient)}</p><button class="knopf kamera" onclick="liste()">Nächste Auslieferung</button></div>`}
+catch(e){toast(e.message,true);k.disabled=false;k.textContent='✓ Liefernachweis speichern'}}
+liste();
+</script></body></html>

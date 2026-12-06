@@ -24,6 +24,7 @@ Aufruf: **`/abrechnung`** (Link auch oben in der Auftrags-App).
 | Mahnwesen | Zahlungserinnerung, 1. Mahnung, 2. und letzte Mahnung; Mahngebühr, Verzugspauschale 40 € (§ 288 Abs. 5 BGB, einmalig), Verzugszinsen 9 %-Punkte über Basiszinssatz (§ 288 Abs. 2 BGB) |
 | E-Mail-Versand | Rechnung (XRechnung-XML + Ansicht) und Mahnungen per Resend; Patientendaten nur im Anhang, nicht im Mailtext; Versandprotokoll |
 | Auftrag → Rechnung | Knopf „€ Rechnung“ in der Auftrags-App legt einen vorbefüllten Entwurf an |
+| Liefernachweis (Handy-App `/ausliefern`) | Foto bei der Auslieferung aufnehmen, Empfänger und Bemerkung; Bild wird auf dem Handy verkleinert und ohne GPS/EXIF gespeichert, unveränderlich mit SHA-256-Prüfsumme, Anzeige in der Rechnung |
 | Datensicherung | tägliche, geprüfte Sicherung (`python -m abrechnung.backup`), im Docker-Paket automatisch |
 
 **Installation auf der Synology:** siehe [SYNOLOGY.md](SYNOLOGY.md) (Docker-Paket mit automatischem Backup).

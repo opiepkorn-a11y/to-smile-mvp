@@ -274,6 +274,8 @@ def entwurf_loeschen(rid: int) -> None:
             raise Fehler("Rechnung nicht gefunden.")
         if st[0] != "entwurf":
             raise Fehler("Festgeschriebene Rechnungen dürfen nicht gelöscht werden (GoBD).")
+        if conn.execute("SELECT COUNT(*) FROM auslieferungen WHERE rechnung_id = ?", (rid,)).fetchone()[0]:
+            raise Fehler("Zu diesem Entwurf gibt es einen Liefernachweis (Foto) – er kann nicht gelöscht werden.")
         conn.execute("DELETE FROM positionen WHERE rechnung_id = ?", (rid,))
         conn.execute("DELETE FROM rechnungen WHERE id = ?", (rid,))
         protokollieren(conn, "entwurf_geloescht", f"rechnung:{rid}")

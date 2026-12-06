@@ -62,9 +62,22 @@ Dann zuerst **Labor-Stammdaten**, **Praxen** und die **BEL-II-Preisliste** (Leis
 
 Die Datenbank liegt in `docker/to-smile/data/abrechnung.db`. **Diesen Ordner niemals löschen.**
 
+## 6a. Handy-App für die Auslieferung einrichten
+
+1. Handy ins **WLAN des Labors** bringen (unterwegs: VPN einschalten, siehe Schritt 8).
+2. Im Browser öffnen: **`http://192.168.178.20:8000/ausliefern`** und mit Benutzer/Passwort anmelden.
+3. Auf den Startbildschirm legen:
+   - **iPhone (Safari):** Teilen-Symbol → **„Zum Home-Bildschirm“**
+   - **Android (Chrome):** Menü ⋮ → **„Zum Startbildschirm hinzufügen“**
+4. Bedienung: Arbeit antippen → **📷 Foto aufnehmen** → Name des Empfängers → **Liefernachweis speichern**.
+   Das Foto erscheint sofort in der Rechnung im Abschnitt **„Liefernachweis“**.
+
+Damit eine Arbeit in der App erscheint, muss im Abrechnungsprogramm ein **Rechnungsentwurf** dazu existieren
+(z. B. über den Knopf „€ Rechnung“ am Auftrag). Fotos liegen in `docker/to-smile/data/fotos/` und werden nie gelöscht.
+
 ## 7. Datensicherung (sehr wichtig)
 
-Das Programm legt **jede Nacht** eine geprüfte Kopie der Datenbank in `docker/to-smile/backup` ab (aufbewahrt 400 Tage, mindestens die letzten 14).
+Das Programm legt **jede Nacht** eine geprüfte Kopie der Datenbank in `docker/to-smile/backup` ab (aufbewahrt 400 Tage, mindestens die letzten 14). Neue Lieferfotos werden dabei nach `backup/fotos/` kopiert.
 Das schützt vor versehentlichem Löschen, aber **nicht** vor Brand, Diebstahl oder Erpressungs-Software. Deshalb zusätzlich:
 
 1. **Schnappschüsse:** Paket **Snapshot Replication** installieren → *Schnappschüsse* → Ordner `docker` → Zeitplan **täglich**, Aufbewahrung **30 Tage**, wenn angeboten **„unveränderliche Schnappschüsse“** einschalten (Schutz vor Erpressungs-Software).
@@ -81,7 +94,8 @@ Das schützt vor versehentlichem Löschen, aber **nicht** vor Brand, Diebstahl o
 1. Container Manager → Projekt `to-smile` → **Stoppen**.
 2. In File Station `data/abrechnung.db` in `abrechnung.db.defekt` umbenennen.
 3. Die gewünschte Sicherung aus `backup/` (z. B. `abrechnung-2026-12-05_023000.db`) nach `data/` kopieren und in `abrechnung.db` umbenennen.
-4. Projekt **Starten**. In der Rechnungsliste muss unten „Prüfsummenkette … intakt“ stehen.
+4. Falls Fotos fehlen: den Inhalt von `backup/fotos/` nach `data/fotos/` kopieren (vorhandene Dateien überspringen).
+5. Projekt **Starten**. In der Rechnungsliste muss unten „Prüfsummenkette … intakt“ stehen.
 
 ## 8. Zugriff von unterwegs (VPN über die FRITZ!Box)
 

@@ -182,6 +182,31 @@ BEGIN
     SELECT RAISE(ABORT, 'Mahnungen dürfen nicht gelöscht werden.');
 END;
 
+CREATE TABLE IF NOT EXISTS auslieferungen (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rechnung_id INTEGER NOT NULL REFERENCES rechnungen(id),
+    zeit TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    empfaenger TEXT NOT NULL DEFAULT '',
+    bemerkung TEXT NOT NULL DEFAULT '',
+    datei TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    groesse INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    erfasst_von TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TRIGGER IF NOT EXISTS auslieferung_unveraenderlich
+BEFORE UPDATE ON auslieferungen
+BEGIN
+    SELECT RAISE(ABORT, 'Liefernachweise sind unveränderlich.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS auslieferung_nicht_loeschbar
+BEFORE DELETE ON auslieferungen
+BEGIN
+    SELECT RAISE(ABORT, 'Liefernachweise dürfen nicht gelöscht werden.');
+END;
+
 CREATE TABLE IF NOT EXISTS protokoll (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     zeit TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
