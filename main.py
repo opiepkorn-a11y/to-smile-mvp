@@ -16,6 +16,9 @@ from abrechnung.db import verbindung as abrechnung_db
 @asynccontextmanager
 async def lifespan(_app):
     abrechnung_db()  # Datenbank beim Start anlegen (für Backup sofort vorhanden)
+    if os.getenv("ABRECHNUNG_EINGANG_AKTIV", "").lower() in ("1", "ja", "true"):
+        from abrechnung import eingang
+        eingang.ueberwachen()
     yield
 
 

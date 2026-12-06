@@ -5,6 +5,7 @@
 - Scans (STL/PLY/OBJ/ZIP) und Auftragszettel (PDF) aus 3Shape Communicate werden **heruntergeladen und im Vorgang hochgeladen**. Sie werden unveränderlich gespeichert (SHA-256) und jede Nacht mitgesichert.
 - Nach der Freigabe des KV sind die Dateien auch an der Rechnung sichtbar.
 - Ein Link öffnet 3Shape Communicate im Browser.
+- **Eingangsordner:** heruntergeladene Fälle (ZIP oder Ordner) werden automatisch zu KV-Entwürfen. Auf dem Mini-PC kann Claude das Herunterladen übernehmen, siehe [WINDOWS-MINIPC.md](WINDOWS-MINIPC.md).
 
 ## Warum noch keine automatische Übernahme
 3Shape Communicate hat keine öffentlich dokumentierte Programmierschnittstelle. Laut 3Shape-Support läuft die Anbindung von Laborverwaltungsprogrammen über **3Shape Dental System** (Control Panel → Communicate Integration → „Lab Management System Integration“) und ist bei 3Shape nur für bestimmte Partner freigeschaltet.

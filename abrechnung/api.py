@@ -657,3 +657,20 @@ def datei_herunterladen(did: int):
     from urllib.parse import quote
     return Response(inhalt, media_type=d["mime"], headers={
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(d['name'])}"})
+
+
+# ------------------------------------------------------------------ 3Shape-Eingangsordner
+
+@router.post("/api/abrechnung/eingang/pruefen")
+def eingang_pruefen():
+    from . import eingang
+    return eingang.pruefen()
+
+
+@router.get("/api/abrechnung/eingang")
+def eingang_status():
+    from . import eingang
+    ordner = eingang.eingang_ordner()
+    wartend = [p.name for p in ordner.iterdir() if p.name not in ("verarbeitet", "fehler")]
+    return {"ordner": str(ordner), "wartend": wartend,
+            "automatisch": os.getenv("ABRECHNUNG_EINGANG_AKTIV", "").lower() in ("1", "ja", "true")}

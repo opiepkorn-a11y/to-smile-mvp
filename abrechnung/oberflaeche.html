@@ -34,7 +34,7 @@ label{font-size:11px;font-weight:700;color:#526a7d;display:block;margin:0 0 4px}
 <div id="speicherWarnung"></div>
 
 <section id="kvs"><div class="card"><div class="bar"><h2 style="margin:0">Kostenvoranschläge</h2><span class="sp"></span>
-<button onclick="neueRechnung('kv')" class="primary">＋ Neuer KV</button></div>
+<button onclick="eingangPruefen()" title="Fälle aus dem 3Shape-Eingangsordner übernehmen">⇩ 3Shape-Eingang prüfen</button> <button onclick="neueRechnung('kv')" class="primary">＋ Neuer KV</button></div>
 <p class="muted">Ablauf: KV erstellen → an die Praxis senden → Freigabe erfassen (es entsteht automatisch der Rechnungsentwurf) → Auslieferung mit Foto in der Handy-App → Rechnung prüfen und mit einem Klick senden.</p>
 <table><thead><tr><th>KV</th><th>Status</th><th>Praxis</th><th class="hide-m">Patient</th><th class="hide-m">Liefertermin</th><th>Rechnung</th></tr></thead><tbody id="kvListe"></tbody></table></div></section>
 
@@ -266,6 +266,7 @@ if(o.done&&o.doneDate&&!istKV())R.leistungsdatum=o.doneDate;editorZeigen();
 toast(praxis?`Entwurf aus Auftrag ${o.number} – bitte Positionen ergänzen.`:`Praxis „${o.practice}“ ist noch nicht angelegt – bitte unter „Praxen“ anlegen und hier auswählen.`,!praxis)}
 
 // ---------------- Kostenvoranschläge, Kontrolle, Dateien
+async function eingangPruefen(){try{const e=await api('/api/abrechnung/eingang/pruefen',{method:'POST'});const n=e.neue_kv.length,g=e.ergaenzt.length;toast(e.fehler.length?`${e.fehler.length} Fall/Fälle nicht lesbar (Ordner „fehler“)`:(n||g?`${n} neue KV, ${g} ergänzt`:'Keine neuen Fälle im Eingangsordner'),!!e.fehler.length);kvLaden()}catch(x){toast(x.message,true)}}
 async function kvLaden(){const l=await api('/api/abrechnung/kv');$('kvListe').innerHTML=l.map(k=>`<tr class="klick" onclick="oeffnen(${k.id})"><td><b>${esc(k.kv_nummer)}</b></td><td>${kvPill(k.kv_status)}</td><td>${esc(k.praxis)}</td><td class="hide-m">${esc(k.patient)}</td><td class="hide-m">${datum(k.liefertermin)}</td><td>${k.rechnung_id?`<button onclick="event.stopPropagation();oeffnen(${k.rechnung_id})">öffnen</button>`:'—'}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">Noch keine Kostenvoranschläge.</td></tr>';
 const kon=await api('/api/abrechnung/kontrolle');$('kontrolleBox').innerHTML=kon.length?`<div class="card" style="border-left:5px solid var(--orange)"><h2>📦 Ausgeliefert – Rechnungen zur Kontrolle (${kon.length})</h2><table><tbody>${kon.map(k=>`<tr class="klick" onclick="oeffnen(${k.id})"><td><b>${esc(k.praxis)}</b></td><td>${esc(k.patient)}</td><td>geliefert ${datum(k.leistungsdatum)}</td><td class="r"><button class="ok">Prüfen &amp; senden</button></td></tr>`).join('')}</tbody></table></div>`:''}
 async function kvSenden(){if(!await speichern(true))return;const e=await mailAn(R.praxis?.email);if(!e)return;try{await api(`/api/abrechnung/kv/${R.id}/senden`,{method:'POST',body:JSON.stringify({empfaenger:e})});toast('KV an '+e+' gesendet');oeffnen(R.id);kvLaden()}catch(x){toast(x.message,true)}}

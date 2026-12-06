@@ -27,9 +27,11 @@ Aufruf: **`/abrechnung`** (Link auch oben in der Auftrags-App).
 | Liefernachweis (Handy-App `/ausliefern`) | Foto bei der Auslieferung aufnehmen, Empfänger und Bemerkung; Bild wird auf dem Handy verkleinert und ohne GPS/EXIF gespeichert, unveränderlich mit SHA-256-Prüfsumme, Anzeige in der Rechnung |
 | Kostenvoranschlag | KV mit eigener Nummer (`KV-JJJJ-0001`), Liefertermin, Gültigkeit, 3Shape-Fallnummer und Falldateien (STL/PLY/ZIP/PDF); Druck/Mail an die Praxis; Freigabe erfassen → Rechnungsentwurf entsteht automatisch |
 | Rechnung zur Kontrolle | Nach dem Lieferfoto: Leistungsdatum = Liefertag, Rechnung erscheint „zur Kontrolle“; ein Klick „festschreiben & senden“ |
+| 3Shape-Eingangsordner | ZIP-Dateien/Ordner aus 3Shape Communicate werden automatisch zu KV-Entwürfen mit Falldateien (`ABRECHNUNG_EINGANG_AKTIV=1`) |
 | Datensicherung | tägliche, geprüfte Sicherung (`python -m abrechnung.backup`), im Docker-Paket automatisch |
 
 **Installation auf der Synology:** siehe [SYNOLOGY.md](SYNOLOGY.md) (Docker-Paket mit automatischem Backup).
+**Installation auf einem Windows-Mini-PC** (inkl. Claude-Zugriff auf 3Shape, nur wenn der PC an ist): siehe [WINDOWS-MINIPC.md](WINDOWS-MINIPC.md).
 
 ## Starten
 
