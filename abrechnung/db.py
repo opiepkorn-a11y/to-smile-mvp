@@ -207,6 +207,28 @@ BEGIN
     SELECT RAISE(ABORT, 'Liefernachweise dürfen nicht gelöscht werden.');
 END;
 
+CREATE TABLE IF NOT EXISTS kv_nummernkreis (
+    jahr INTEGER PRIMARY KEY,
+    letzte INTEGER NOT NULL
+);
+
+-- Dateien zum Fall (z. B. 3Shape-Export: STL/PLY/ZIP, Auftragszettel als PDF)
+CREATE TABLE IF NOT EXISTS dateien (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rechnung_id INTEGER NOT NULL REFERENCES rechnungen(id),
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    groesse INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    zeit TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE TRIGGER IF NOT EXISTS datei_unveraenderlich
+BEFORE UPDATE ON dateien
+BEGIN
+    SELECT RAISE(ABORT, 'Dateien sind unveränderlich.');
+END;
+
 CREATE TABLE IF NOT EXISTS protokoll (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     zeit TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
@@ -316,6 +338,19 @@ def verbindung() -> sqlite3.Connection:
 # Spalten, die nach der ersten Version hinzugekommen sind (bestehende Datenbanken
 # werden beim Start ergänzt).
 NACHTRAEGLICHE_SPALTEN = {
+    "rechnungen": {
+        # 'rechnung' oder 'kv' (Kostenvoranschlag). KVs werden nie festgeschrieben.
+        "dokument": "TEXT NOT NULL DEFAULT 'rechnung'",
+        "kv_nummer": "TEXT NOT NULL DEFAULT ''",
+        "kv_status": "TEXT NOT NULL DEFAULT ''",
+        "kv_freigabe_am": "TEXT NOT NULL DEFAULT ''",
+        "kv_freigabe_durch": "TEXT NOT NULL DEFAULT ''",
+        "kv_id": "INTEGER",
+        "liefertermin": "TEXT NOT NULL DEFAULT ''",
+        "gueltig_bis": "TEXT NOT NULL DEFAULT ''",
+        "threeshape_fall": "TEXT NOT NULL DEFAULT ''",
+        "zur_kontrolle": "INTEGER NOT NULL DEFAULT 0",
+    },
     "labor": {
         "mahnfrist_tage": "INTEGER NOT NULL DEFAULT 10",
         "mahngebuehr": "TEXT NOT NULL DEFAULT '0.00'",

@@ -199,7 +199,7 @@ def rechnung_laden(rid: int, conn=None) -> dict:
 
 ENTWURF_FELDER = ["praxis_id", "abrechnungsart", "patient", "auftragsnummer", "versorgung",
                   "zahnangabe", "leistungsdatum", "herstellungsort", "herstellungsland",
-                  "materialien", "bemerkung"]
+                  "materialien", "bemerkung", "liefertermin", "gueltig_bis", "threeshape_fall"]
 
 
 def _positionen_normalisieren(roh: list[dict]) -> list[dict]:
@@ -226,6 +226,19 @@ def _positionen_normalisieren(roh: list[dict]) -> list[dict]:
 
 
 def entwurf_speichern(daten: dict, rid: int | None = None) -> int:
+    with transaktion() as conn:
+        return entwurf_speichern_in(conn, daten, rid)
+
+
+def _naechste_kv_nummer(conn, jahr: int) -> str:
+    zeile = conn.execute("SELECT letzte FROM kv_nummernkreis WHERE jahr = ?", (jahr,)).fetchone()
+    n = (zeile[0] if zeile else 0) + 1
+    conn.execute("INSERT INTO kv_nummernkreis (jahr, letzte) VALUES (?, ?) "
+                 "ON CONFLICT(jahr) DO UPDATE SET letzte = excluded.letzte", (jahr, n))
+    return f"KV-{jahr}-{n:04d}"
+
+
+def entwurf_speichern_in(conn, daten: dict, rid: int | None = None) -> int:
     positionen = _positionen_normalisieren(daten.get("positionen", []))
     werte = {k: daten.get(k) for k in ENTWURF_FELDER}
     werte["materialien"] = json.dumps(daten.get("materialien") or [], ensure_ascii=False) \
@@ -235,7 +248,13 @@ def entwurf_speichern(daten: dict, rid: int | None = None) -> int:
             werte[k] = "" if k != "praxis_id" else None
     if werte["abrechnungsart"] not in ("GKV", "PRIVAT"):
         werte["abrechnungsart"] = "GKV"
-    with transaktion() as conn:
+    for k in ("liefertermin", "gueltig_bis", "leistungsdatum"):
+        if werte[k]:
+            try:
+                dt.date.fromisoformat(werte[k])
+            except ValueError:
+                raise Fehler(f"{k.capitalize()} ist kein gültiges Datum.")
+    if True:
         if rid is None:
             labor = labor_laden(conn)
             werte["herstellungsort"] = werte["herstellungsort"] or labor["herstellungsort"]
@@ -245,13 +264,22 @@ def entwurf_speichern(daten: dict, rid: int | None = None) -> int:
             cur = conn.execute(f"INSERT INTO rechnungen ({spalten}) VALUES ({platz})",
                                [werte[k] for k in ENTWURF_FELDER])
             rid = cur.lastrowid
-            protokollieren(conn, "entwurf_angelegt", f"rechnung:{rid}")
+            if daten.get("dokument") == "kv":
+                conn.execute("UPDATE rechnungen SET dokument = 'kv', kv_status = 'offen', kv_nummer = ? WHERE id = ?",
+                             (_naechste_kv_nummer(conn, dt.date.today().year), rid))
+                protokollieren(conn, "kv_angelegt", f"rechnung:{rid}")
+            else:
+                if daten.get("kv_id"):
+                    conn.execute("UPDATE rechnungen SET kv_id = ? WHERE id = ?", (daten["kv_id"], rid))
+                protokollieren(conn, "entwurf_angelegt", f"rechnung:{rid}")
         else:
-            status = conn.execute("SELECT status FROM rechnungen WHERE id = ?", (rid,)).fetchone()
+            status = conn.execute("SELECT status, dokument, kv_status FROM rechnungen WHERE id = ?", (rid,)).fetchone()
             if not status:
                 raise Fehler("Rechnung nicht gefunden.")
             if status[0] != "entwurf":
                 raise Fehler("Festgeschriebene Rechnungen können nicht geändert werden – bitte stornieren.")
+            if status[1] == "kv" and status[2] in ("freigegeben", "abgelehnt"):
+                raise Fehler("Der Kostenvoranschlag ist bereits freigegeben/abgelehnt und kann nicht mehr geändert werden.")
             setz = ", ".join(f"{k} = ?" for k in ENTWURF_FELDER)
             conn.execute(f"UPDATE rechnungen SET {setz} WHERE id = ?",
                          [werte[k] for k in ENTWURF_FELDER] + [rid])
@@ -274,6 +302,10 @@ def entwurf_loeschen(rid: int) -> None:
             raise Fehler("Rechnung nicht gefunden.")
         if st[0] != "entwurf":
             raise Fehler("Festgeschriebene Rechnungen dürfen nicht gelöscht werden (GoBD).")
+        if conn.execute("SELECT COUNT(*) FROM rechnungen WHERE kv_id = ?", (rid,)).fetchone()[0]:
+            raise Fehler("Zu diesem Kostenvoranschlag gibt es bereits eine Rechnung – er kann nicht gelöscht werden.")
+        if conn.execute("SELECT COUNT(*) FROM dateien WHERE rechnung_id = ?", (rid,)).fetchone()[0]:
+            raise Fehler("Zu diesem Vorgang sind Dateien hinterlegt – er kann nicht gelöscht werden.")
         if conn.execute("SELECT COUNT(*) FROM auslieferungen WHERE rechnung_id = ?", (rid,)).fetchone()[0]:
             raise Fehler("Zu diesem Entwurf gibt es einen Liefernachweis (Foto) – er kann nicht gelöscht werden.")
         conn.execute("DELETE FROM positionen WHERE rechnung_id = ?", (rid,))
@@ -324,7 +356,7 @@ def _abschliessen(conn, rid: int, heute: dt.date) -> None:
     r["hash"] = _hash(r, positionen, prev)
     conn.execute(
         "UPDATE rechnungen SET status='festgeschrieben', nummer=?, rechnungsdatum=?, faellig=?, "
-        "netto=?, mwst=?, brutto=?, labor_snapshot=?, praxis_snapshot=?, prev_hash=?, hash=?, "
+        "netto=?, mwst=?, brutto=?, labor_snapshot=?, praxis_snapshot=?, prev_hash=?, hash=?, zur_kontrolle=0, "
         "festgeschrieben_am=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
         (r["nummer"], r["rechnungsdatum"], r["faellig"], r["netto"], r["mwst"], r["brutto"],
          r["labor_snapshot"], r["praxis_snapshot"], prev, r["hash"], rid))
@@ -337,6 +369,8 @@ def festschreiben(rid: int, heute: dt.date | None = None) -> dict:
         r = rechnung_laden(rid, conn)
         if r["status"] != "entwurf":
             raise Fehler("Rechnung ist bereits festgeschrieben.")
+        if r.get("dokument") == "kv":
+            raise Fehler("Ein Kostenvoranschlag wird nicht festgeschrieben – nach der Freigabe entsteht daraus eine Rechnung.")
         fehler, _ = pruefen(r, r["labor"], r["praxis"], r["positionen"])
         if fehler:
             raise Fehler("Pflichtangaben fehlen:\n• " + "\n• ".join(fehler))

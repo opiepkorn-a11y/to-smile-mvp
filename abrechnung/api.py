@@ -14,7 +14,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from . import auslieferung, druck, laborxml, mail, rechnung, xrechnung, zahlungen
+from . import auslieferung, druck, kv, laborxml, mail, rechnung, xrechnung, zahlungen
 from .db import protokollieren, speicher_dauerhaft, transaktion, verbindung
 from .katalog import csv_importieren
 
@@ -88,6 +88,10 @@ class Material(BaseModel):
 
 
 class Entwurf(BaseModel):
+    dokument: str = "rechnung"
+    liefertermin: str = ""
+    gueltig_bis: str = ""
+    threeshape_fall: str = ""
     praxis_id: Optional[int] = None
     abrechnungsart: str = "GKV"
     patient: str = ""
@@ -259,7 +263,8 @@ def rechnungen():
         "r.rechnungsdatum, r.leistungsdatum, r.faellig, r.brutto, r.storno_von, r.storniert_durch, "
         "COALESCE(json_extract(NULLIF(r.praxis_snapshot,''), '$.name'), p.name) AS praxis, "
         "(SELECT COUNT(*) FROM auslieferungen a WHERE a.rechnung_id = r.id) AS fotos "
-        "FROM rechnungen r LEFT JOIN praxen p ON p.id = r.praxis_id ORDER BY r.id DESC")]
+        "FROM rechnungen r LEFT JOIN praxen p ON p.id = r.praxis_id WHERE r.dokument = 'rechnung' "
+        "ORDER BY r.id DESC")]
 
 
 @router.get("/api/abrechnung/rechnungen/{rid}")
@@ -563,3 +568,92 @@ def auslieferungen(rid: int):
 def auslieferung_foto(aid: int):
     daten, mime = _fach(auslieferung.foto, aid)
     return Response(daten, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
+
+
+# ------------------------------------------------------------------ Kostenvoranschlag
+
+@router.get("/api/abrechnung/kv")
+def kv_liste():
+    return kv.liste()
+
+
+class Freigabe(BaseModel):
+    durch: str
+    datum: str = ""
+
+
+@router.post("/api/abrechnung/kv/{kid}/freigabe")
+def kv_freigeben(kid: int, f: Freigabe):
+    return _fach(kv.freigeben, kid, f.durch, f.datum)
+
+
+@router.post("/api/abrechnung/kv/{kid}/ablehnung")
+def kv_ablehnen(kid: int, daten: dict = Body(...)):
+    _fach(kv.ablehnen, kid, str(daten.get("grund", "")))
+    return {"ok": True}
+
+
+@router.get("/api/abrechnung/kv/{kid}/druck", response_class=HTMLResponse)
+def kv_druck(kid: int):
+    r = _fach(rechnung.rechnung_laden, kid)
+    if r.get("dokument") != "kv":
+        raise HTTPException(404, "Kein Kostenvoranschlag.")
+    return HTMLResponse(druck.kv_dokument(r))
+
+
+@router.post("/api/abrechnung/kv/{kid}/senden")
+def kv_senden(kid: int, v: Versand):
+    r = _fach(rechnung.rechnung_laden, kid)
+    if r.get("dokument") != "kv":
+        raise HTTPException(404, "Kein Kostenvoranschlag.")
+    if not r["positionen"]:
+        raise HTTPException(400, "Der Kostenvoranschlag hat keine Positionen.")
+    empfaenger = (v.empfaenger or (r["praxis"] or {}).get("email", "")).strip()
+    text = (f"anbei erhalten Sie unseren Kostenvoranschlag {r['kv_nummer']} über {r['brutto'].replace('.', ',')} € "
+            + (f"(geplanter Liefertermin: {r['liefertermin']}) " if r.get("liefertermin") else "")
+            + "zur Prüfung. Bitte geben Sie ihn per Antwort auf diese E-Mail frei.")
+    erg = _versenden(kid, "kv", empfaenger, f"Kostenvoranschlag {r['kv_nummer']} – {r['labor']['name']}",
+                     _anschreiben(r, text), [(f"Kostenvoranschlag_{r['kv_nummer']}.html",
+                                              druck.kv_dokument(r).encode("utf-8"))])
+    with transaktion() as conn:
+        kv.als_versendet_markieren(conn, kid)
+    return erg
+
+
+@router.get("/api/abrechnung/kontrolle")
+def kontrolle():
+    return kv.zur_kontrolle()
+
+
+@router.post("/api/abrechnung/rechnungen/{rid}/festschreiben-und-senden")
+def festschreiben_und_senden(rid: int, v: Versand):
+    r = _fach(rechnung.festschreiben, rid)
+    try:
+        versand = rechnung_senden(rid, v)
+    except HTTPException as exc:
+        return {"rechnung": r, "versand": None, "versand_fehler": exc.detail}
+    return {"rechnung": rechnung.rechnung_laden(rid), "versand": versand, "versand_fehler": None}
+
+
+# ------------------------------------------------------------------ Dateien (3Shape-Export)
+
+from fastapi import Request  # noqa: E402
+
+
+@router.post("/api/abrechnung/rechnungen/{rid}/dateien")
+async def datei_hochladen(rid: int, request: Request, name: str):
+    inhalt = await request.body()
+    return _fach(kv.datei_hochladen, rid, name, inhalt)
+
+
+@router.get("/api/abrechnung/rechnungen/{rid}/dateien")
+def datei_liste(rid: int):
+    return kv.dateien(rid)
+
+
+@router.get("/api/abrechnung/dateien/{did}")
+def datei_herunterladen(did: int):
+    d, inhalt = _fach(kv.datei_lesen, did)
+    from urllib.parse import quote
+    return Response(inhalt, media_type=d["mime"], headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(d['name'])}"})

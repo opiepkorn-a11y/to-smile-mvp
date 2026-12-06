@@ -52,9 +52,10 @@ td{border-bottom:1px solid #dde4ea;padding:5px 4px;vertical-align:top}.r{text-al
 
 def rechnung_html(r: dict) -> str:
     lab, pr = r["labor"], r["praxis"] or {}
-    entwurf = r["status"] == "entwurf"
+    ist_kv = r.get("dokument") == "kv"
+    entwurf = r["status"] == "entwurf" and not ist_kv
     storno = r["typ"] == "384"
-    titel = "Stornorechnung" if storno else "Rechnung"
+    titel = "Kostenvoranschlag" if ist_kv else ("Stornorechnung" if storno else "Rechnung")
     if r["abrechnungsart"] == "GKV":
         titel += " – Kassenleistung (BEL II)"
     else:
@@ -89,11 +90,31 @@ def rechnung_html(r: dict) -> str:
         hinweise.append(f"Diese Stornorechnung hebt Rechnung {_e(r.get('storno_von_nummer'))} vollständig auf.")
     if r.get("bemerkung"):
         hinweise.append(_e(r["bemerkung"]))
-    if not storno:
+    if ist_kv:
+        hinweise.append("Dieser Kostenvoranschlag ist unverbindlich. Mehr- oder Minderaufwand, der sich erst bei der "
+                        "Herstellung ergibt, sowie Materialpreisänderungen (insbesondere Edelmetall) werden "
+                        "nach tatsächlichem Aufwand berechnet und vorab mitgeteilt.")
+        if r["abrechnungsart"] == "GKV":
+            hinweise.append("Zur Vorlage mit dem Heil- und Kostenplan. Kassenleistungen nach BEL II zu den "
+                            "vereinbarten Höchstpreisen.")
+        hinweise.append("<b>Freigabe:</b> Bitte bestätigen Sie den Kostenvoranschlag per Antwort-E-Mail "
+                        "oder mit Unterschrift auf diesem Dokument.<br><br><br>"
+                        "_______________________________<br>Datum, Unterschrift/Praxisstempel")
+    elif not storno:
         hinweise.append(f"Zahlbar ohne Abzug bis {_datum(r['faellig'])} auf das unten genannte Konto. "
                         f"Verwendungszweck: {_e(r['nummer'])}.")
 
-    nummer = _e(r["nummer"]) if r["nummer"] else "— (Entwurf)"
+    nummer = _e(r["kv_nummer"]) if ist_kv else (_e(r["nummer"]) if r["nummer"] else "— (Entwurf)")
+    if ist_kv:
+        kopfdaten = (f"<span>KV-Nummer:</span><b>{nummer}</b><span>Datum:</span><span>"
+                     f"{_datum((r.get('erstellt_am') or '')[:10])}</span>"
+                     + (f"<span>Gültig bis:</span><span>{_datum(r['gueltig_bis'])}</span>" if r.get("gueltig_bis") else "")
+                     + (f"<span>Geplanter Liefertermin:</span><span>{_datum(r['liefertermin'])}</span>"
+                        if r.get("liefertermin") else ""))
+    else:
+        kopfdaten = (f"<span>Rechnungsnummer:</span><b>{nummer}</b><span>Rechnungsdatum:</span><span>"
+                     f"{_datum(r['rechnungsdatum']) if r['rechnungsdatum'] else '—'}</span>"
+                     f"<span>Leistungsdatum:</span><span>{_datum(r['leistungsdatum'])}</span>")
     seite1 = f"""
 <div class="seite">{'<div class="entwurf">ENTWURF</div>' if entwurf else ''}
 <div class="kopf"><div><div class="absz">{_e(lab.get('name'))} · {_e(lab.get('strasse'))} · {_e(lab.get('plz'))} {_e(lab.get('ort'))}</div><br>
@@ -101,9 +122,7 @@ def rechnung_html(r: dict) -> str:
 <div class="labor"><b>{_e(lab.get('name'))}</b><br>{_e(lab.get('strasse'))}<br>{_e(lab.get('plz'))} {_e(lab.get('ort'))}<br>
 Tel. {_e(lab.get('telefon'))}<br>{_e(lab.get('email'))}</div></div>
 <h1 class="{'storno' if storno else ''}">{titel}</h1>
-<div class="meta"><span>Rechnungsnummer:</span><b>{nummer}</b>
-<span>Rechnungsdatum:</span><span>{_datum(r['rechnungsdatum']) if r['rechnungsdatum'] else '—'}</span>
-<span>Leistungsdatum:</span><span>{_datum(r['leistungsdatum'])}</span>
+<div class="meta">{kopfdaten}
 <span>Patient:</span><span>{_e(r['patient'])}</span>
 {f"<span>Auftrag:</span><span>{_e(r['auftragsnummer'])}</span>" if r.get('auftragsnummer') else ''}
 {f"<span>Versorgung:</span><span>{_e(r['versorgung'])}</span>" if r.get('versorgung') else ''}
@@ -112,7 +131,7 @@ Tel. {_e(lab.get('telefon'))}<br>{_e(lab.get('email'))}</div></div>
 <table><tr><th>Pos.</th><th>Nr.</th><th>Leistung</th><th>Zahn</th><th class=r>Menge</th><th class=r>Einzelpreis</th><th class=r>USt</th><th class=r>Betrag</th></tr>
 {''.join(zeilen)}</table>
 <table class="summen"><tr><td>Summe netto</td><td class=r>{_eur(r['netto'])}</td></tr>{steuer}
-<tr class="end"><td>Rechnungsbetrag</td><td class=r>{_eur(r['brutto'])}</td></tr></table>
+<tr class="end"><td>{'Voraussichtlicher Betrag' if ist_kv else 'Rechnungsbetrag'}</td><td class=r>{_eur(r['brutto'])}</td></tr></table>
 {mat_tab}
 <div class="hinweis">{'<br>'.join(hinweise)}</div>
 <div class="fuss"><div>{_e(lab.get('name'))}<br>Inhaber/GF: {_e(lab.get('inhaber'))}<br>{_e(lab.get('handelsregister'))}</div>
@@ -157,7 +176,7 @@ def dokument(r: dict, mit_erklaerung: bool = True) -> str:
     teile = rechnung_html(r)
     if mit_erklaerung and r["typ"] != "384":
         teile += konformitaet_html(r)
-    titel = _e(r["nummer"] or "Rechnungsentwurf")
+    titel = _e(r["nummer"] or r.get("kv_nummer") or "Rechnungsentwurf")
     return (f"<!doctype html><html lang=de><head><meta charset=utf-8><title>{titel}</title>"
             f"<style>{STIL}</style></head><body><button class=knopf onclick=print()>Drucken / PDF</button>"
             f"{teile}</body></html>")
@@ -213,3 +232,8 @@ def mahnung_html(m: dict, r: dict) -> str:
     return (f"<!doctype html><html lang=de><head><meta charset=utf-8><title>{_e(m['bezeichnung'])} "
             f"{_e(r['nummer'])}</title><style>{STIL}</style></head><body>"
             f"<button class=knopf onclick=print()>Drucken / PDF</button>{teil}</body></html>")
+
+
+def kv_dokument(r: dict) -> str:
+    """Kostenvoranschlag zum Drucken/Versenden (ohne MDR-Erklärung)."""
+    return dokument(r, mit_erklaerung=False)

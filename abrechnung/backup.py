@@ -49,17 +49,17 @@ def sichern(ziel: Path, quelle: str | None = None, jetzt: dt.datetime | None = N
     return datei
 
 
-def fotos_sichern(ziel: Path, quelle: Path | None = None) -> int:
-    """Kopiert neue Lieferfotos nach ziel/fotos. Fotos sind unveränderlich und
-    nach ihrer Prüfsumme benannt – vorhandene Dateien werden übersprungen."""
-    quelle = quelle or Path(db_pfad()).parent / "fotos"
+def fotos_sichern(ziel: Path, quelle: Path | None = None, ordner: str = "fotos") -> int:
+    """Kopiert neue Lieferfotos bzw. Fall-Dateien nach ziel/<ordner>. Die Dateien sind
+    unveränderlich und nach ihrer Prüfsumme benannt – vorhandene werden übersprungen."""
+    quelle = quelle or Path(db_pfad()).parent / ordner
     if not quelle.is_dir():
         return 0
-    zielordner = ziel / "fotos"
+    zielordner = ziel / ordner
     zielordner.mkdir(parents=True, exist_ok=True)
     neu = 0
     for f in quelle.iterdir():
-        if f.suffix not in (".jpg", ".png") or (zielordner / f.name).exists():
+        if f.suffix == ".tmp" or not f.is_file() or (zielordner / f.name).exists():
             continue
         daten = f.read_bytes()
         if hashlib.sha256(daten).hexdigest() != f.stem:
@@ -102,9 +102,9 @@ def main(argv=None) -> int:
     def lauf():
         try:
             datei = sichern(a.ziel)
-            fotos = fotos_sichern(a.ziel)
+            fotos = fotos_sichern(a.ziel) + fotos_sichern(a.ziel, ordner="dateien")
             weg = aufraeumen(a.ziel, a.behalten)
-            print(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} Sicherung OK: {datei.name}, {fotos} neue Fotos"
+            print(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} Sicherung OK: {datei.name}, {fotos} neue Fotos/Dateien"
                   + (f", {len(weg)} alte gelöscht" if weg else ""), flush=True)
             return True
         except Exception as exc:

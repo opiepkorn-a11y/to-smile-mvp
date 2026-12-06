@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import datetime as dt
 import hashlib
 from pathlib import Path
 
@@ -49,9 +50,11 @@ def erfassen(rid: int, foto_base64: str, empfaenger: str = "", bemerkung: str = 
     pruefsumme = hashlib.sha256(daten).hexdigest()
     datei = f"{pruefsumme}{endung}"
     with transaktion() as conn:
-        r = conn.execute("SELECT id, status, typ FROM rechnungen WHERE id = ?", (rid,)).fetchone()
+        r = conn.execute("SELECT id, status, typ, dokument FROM rechnungen WHERE id = ?", (rid,)).fetchone()
         if not r:
             raise Fehler("Rechnung nicht gefunden.")
+        if r["dokument"] == "kv":
+            raise Fehler("Für einen Kostenvoranschlag kann keine Auslieferung erfasst werden – bitte erst freigeben.")
         if r["typ"] == "384" or r["status"] == "storniert":
             raise Fehler("Für stornierte Rechnungen kann keine Auslieferung erfasst werden.")
         ziel = foto_ordner() / datei
@@ -64,6 +67,10 @@ def erfassen(rid: int, foto_base64: str, empfaenger: str = "", bemerkung: str = 
             "VALUES (?,?,?,?,?,?,?,?)",
             (rid, empfaenger.strip()[:200], bemerkung.strip()[:1000], datei, mime, len(daten), pruefsumme,
              erfasst_von[:100]))
+        if r["status"] == "entwurf":
+            # Lieferdatum = Leistungsdatum (§ 14 Abs. 4 Nr. 6 UStG); Rechnung liegt danach zur Kontrolle bereit.
+            heute = dt.date.today().isoformat()
+            conn.execute("UPDATE rechnungen SET leistungsdatum = ?, zur_kontrolle = 1 WHERE id = ?", (heute, rid))
         protokollieren(conn, "auslieferung_erfasst", f"rechnung:{rid}",
                        f"foto sha256:{pruefsumme[:16]}… an {empfaenger.strip()[:80]}")
     return laden(cur.lastrowid)
@@ -95,17 +102,19 @@ def foto(aid: int) -> tuple[bytes, str]:
 def auswahl(suche: str = "", limit: int = 40) -> list[dict]:
     """Rechnungen/Entwürfe für die Handy-App, neueste zuerst."""
     sql = ("SELECT r.id, r.status, r.nummer, r.patient, r.auftragsnummer, r.versorgung, r.leistungsdatum, "
+           "r.liefertermin, r.zahnangabe, r.threeshape_fall, "
            "COALESCE(json_extract(NULLIF(r.praxis_snapshot,''), '$.name'), p.name) AS praxis, "
            "COALESCE(json_extract(NULLIF(r.praxis_snapshot,''), '$.ort'), p.ort) AS ort, "
            "(SELECT COUNT(*) FROM auslieferungen a WHERE a.rechnung_id = r.id) AS fotos, "
            "(SELECT MAX(zeit) FROM auslieferungen a WHERE a.rechnung_id = r.id) AS geliefert_am "
            "FROM rechnungen r LEFT JOIN praxen p ON p.id = r.praxis_id "
-           "WHERE r.typ = '380' AND r.status <> 'storniert'")
+           "WHERE r.typ = '380' AND r.status <> 'storniert' AND r.dokument = 'rechnung'")
     args: list = []
     if suche.strip():
         sql += (" AND (LOWER(COALESCE(r.nummer,'')) LIKE ? OR LOWER(r.patient) LIKE ? OR LOWER(r.auftragsnummer) LIKE ? "
                 "OR LOWER(COALESCE(json_extract(NULLIF(r.praxis_snapshot,''), '$.name'), p.name, '')) LIKE ?)")
         args += [f"%{suche.strip().lower()}%"] * 4
-    sql += " ORDER BY (fotos > 0), r.id DESC LIMIT ?"
+    sql += (" ORDER BY (fotos > 0), CASE WHEN r.liefertermin = '' THEN 1 ELSE 0 END, r.liefertermin, "
+            "geliefert_am DESC, r.id DESC LIMIT ?")
     args.append(min(limit, 200))
     return [dict(z) for z in verbindung().execute(sql, args)]
