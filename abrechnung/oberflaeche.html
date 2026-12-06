@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>To Smile Abrechnung</title>
+<style>
+:root{--blue:#123a63;--cyan:#23a6b8;--bg:#f3f6f8;--red:#c73535;--orange:#d97706;--green:#16815a;--line:#dce4e9}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#193047}
+header{background:linear-gradient(135deg,var(--blue),#17637c);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 18px 0;position:sticky;top:0;z-index:5}
+.head{max-width:1100px;margin:auto;display:flex;justify-content:space-between;align-items:center}.brand{font-weight:800;font-size:21px}.brand small{display:block;font-size:12px;font-weight:500;opacity:.85}
+.head a{color:#fff;font-size:13px;opacity:.85}
+nav{max-width:1100px;margin:10px auto 0;display:flex;gap:2px;overflow-x:auto}nav button{background:transparent;border:0;color:#ffffffbb;padding:10px 13px;font-weight:700;border-radius:10px 10px 0 0;cursor:pointer;white-space:nowrap}
+nav button.on{background:var(--bg);color:var(--blue)}
+main{max-width:1100px;margin:auto;padding:16px 14px 80px}section{display:none}section.on{display:block}
+.card{background:#fff;border-radius:14px;padding:16px;box-shadow:0 2px 10px #16324b12;margin-bottom:14px}
+h2{font-size:17px;color:var(--blue);margin:0 0 12px}h3{font-size:14px;color:var(--blue);margin:16px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;color:#526a7d;font-size:11px;text-transform:uppercase;border-bottom:1px solid var(--line);padding:7px 5px}
+td{border-bottom:1px solid #edf1f4;padding:7px 5px;vertical-align:middle}.r{text-align:right}tr.klick{cursor:pointer}tr.klick:hover{background:#f5f9fb}
+button,.btn{cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--blue);border-radius:9px;padding:8px 11px;font-weight:650;font-size:13px;text-decoration:none;display:inline-block}
+.primary{background:var(--blue);color:#fff;border-color:var(--blue)}.ok{background:var(--green);color:#fff;border-color:var(--green)}.danger{color:var(--red)}
+input,select,textarea{width:100%;border:1px solid #cbd7df;border-radius:9px;padding:8px 9px;font:inherit;font-size:14px;background:#fff}
+label{font-size:11px;font-weight:700;color:#526a7d;display:block;margin:0 0 4px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.s2{grid-column:span 2}.s4{grid-column:1/-1}
+.pill{font-size:11px;padding:3px 8px;border-radius:20px;font-weight:700;background:#e7f5f7;color:#176578}.pill.entwurf{background:#fff0d7;color:#a85a00}.pill.storniert{background:#fde8e8;color:var(--red)}.pill.storno{background:#f1e8fd;color:#6a2fb0}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}.sp{flex:1}
+.pos input,.pos select{padding:6px;font-size:13px}.pos td{padding:3px}
+.meld{border-radius:10px;padding:10px 12px;font-size:13px;margin:10px 0;line-height:1.5}.meld.f{background:#fde8e8;color:#8a1f1f}.meld.h{background:#fff4e0;color:#7a4a00}.meld.i{background:#e7f5f7;color:#165a6a}
+.summe{text-align:right;font-size:14px;line-height:1.6}.summe b{font-size:17px}
+.toast{position:fixed;left:50%;bottom:25px;transform:translateX(-50%);background:#18354c;color:#fff;padding:12px 17px;border-radius:12px;z-index:20;display:none;max-width:92%;white-space:pre-line}.toast.error{background:#9d2929}
+.muted{color:#6b7f90;font-size:12px}
+@media(max-width:760px){.grid{grid-template-columns:1fr 1fr}.s2{grid-column:span 2}.hide-m{display:none}}
+</style></head><body>
+<header><div class="head"><div class="brand">TO SMILE <small>Laborabrechnung · BEL II / BEB · XRechnung</small></div><a href="/">← Aufträge</a></div>
+<nav id="nav"><button data-t="liste" class="on">Rechnungen</button><button data-t="editor">Rechnung bearbeiten</button><button data-t="praxen">Praxen</button><button data-t="leistungen">Leistungen</button><button data-t="labor">Labor-Stammdaten</button><button data-t="protokoll">Protokoll</button></nav></header>
+<main>
+<div id="speicherWarnung"></div>
+
+<section id="liste" class="on"><div class="card"><div class="bar"><h2 style="margin:0">Rechnungen</h2><span class="sp"></span>
+<input id="suche" placeholder="Suchen …" style="max-width:220px" oninput="listeZeigen()">
+<button onclick="neueRechnung()" class="primary">＋ Neue Rechnung</button>
+<a class="btn" href="/api/abrechnung/export/rechnungen.csv">CSV-Export (GoBD)</a></div>
+<table><thead><tr><th>Nummer</th><th>Status</th><th>Art</th><th>Praxis</th><th class="hide-m">Patient</th><th class="hide-m">Datum</th><th class="r">Brutto</th></tr></thead><tbody id="rechListe"></tbody></table>
+<div id="kette" class="muted" style="margin-top:10px"></div></div></section>
+
+<section id="editor"><div class="card">
+<div class="bar"><h2 style="margin:0" id="edTitel">Neue Rechnung</h2><span class="sp"></span><span id="edStatus"></span></div>
+<div class="grid">
+<div class="s2"><label>Praxis / Zahnarzt *</label><select id="e_praxis_id"></select></div>
+<div><label>Abrechnungsart *</label><select id="e_abrechnungsart"><option value="GKV">Kasse (BEL II)</option><option value="PRIVAT">Privat (BEB)</option></select></div>
+<div><label>Leistungsdatum *</label><input type="date" id="e_leistungsdatum"></div>
+<div class="s2"><label>Patient *</label><input id="e_patient" placeholder="Name, Vorname"></div>
+<div><label>Auftragsnummer</label><input id="e_auftragsnummer"></div>
+<div><label>Zähne / Kiefer</label><input id="e_zahnangabe" placeholder="z. B. 14–16, OK"></div>
+<div class="s2"><label>Versorgung (Produktbezeichnung)</label><input id="e_versorgung" placeholder="z. B. Brücke 14–16 Zirkon, vollverblendet"></div>
+<div><label>Herstellungsort *</label><input id="e_herstellungsort"></div>
+<div><label>Herstellungsland *</label><input id="e_herstellungsland" maxlength="2" placeholder="DE"></div>
+</div>
+<h3>Positionen</h3>
+<div class="bar"><select id="katalogWahl" style="max-width:480px"></select><button onclick="ausKatalog()">Aus Katalog übernehmen</button><button onclick="posNeu()">Freie Position</button></div>
+<table class="pos"><thead><tr><th style="width:80px">Art</th><th style="width:80px">Nr.</th><th>Bezeichnung</th><th style="width:70px">Zahn</th><th style="width:70px">Menge</th><th style="width:70px">Einheit</th><th style="width:95px">Einzelpreis</th><th style="width:65px">USt %</th><th class="r" style="width:90px">Betrag</th><th></th></tr></thead><tbody id="posListe"></tbody></table>
+<div class="summe" id="summen"></div>
+<h3>Materialnachweis (MDR / Rückverfolgbarkeit)</h3>
+<table class="pos"><thead><tr><th>Material</th><th>Hersteller</th><th>Charge/LOT</th><th>CE/Norm</th><th>Menge</th><th></th></tr></thead><tbody id="matListe"></tbody></table>
+<div class="bar"><button onclick="matNeu()">＋ Material</button></div>
+<label>Bemerkung</label><textarea id="e_bemerkung" rows="2"></textarea>
+<div id="pruefung"></div>
+<div class="bar" id="edAktionen"></div>
+</div></section>
+
+<section id="praxen"><div class="card"><h2>Praxen</h2>
+<form id="praxisForm" class="grid"><input type="hidden" id="p_id">
+<div class="s2"><label>Praxisname *</label><input id="p_name" required></div><div class="s2"><label>Zahnarzt/Zahnärztin</label><input id="p_zahnarzt"></div>
+<div class="s2"><label>Straße *</label><input id="p_strasse"></div><div><label>PLZ *</label><input id="p_plz"></div><div><label>Ort *</label><input id="p_ort"></div>
+<div class="s2"><label>E-Mail (Empfang E-Rechnung) *</label><input id="p_email" type="email"></div><div><label>Kundennummer</label><input id="p_kundennummer"></div><div><label>USt-IdNr. (falls vorhanden)</label><input id="p_ustid"></div>
+<div class="s4 bar"><button class="primary" type="submit">Praxis speichern</button><button type="button" onclick="praxisForm.reset();p_id.value=''">Neu</button></div></form>
+<table><thead><tr><th>Praxis</th><th>Zahnarzt</th><th>Ort</th><th>E-Mail</th><th></th></tr></thead><tbody id="praxisListe"></tbody></table></div></section>
+
+<section id="leistungen"><div class="card"><h2>Leistungskatalog</h2>
+<div class="meld h">BEL-II-Preise sind je KZV-Bereich und für gewerbliche Labore/Praxislabore unterschiedlich vereinbart. Die mitgelieferten Beispielpositionen haben Preis 0,00 € – bitte die gültige Preisliste Ihrer Region pflegen oder per CSV importieren (Spalten: <code>art;nummer;bezeichnung;einheit;preis;mwst</code>).</div>
+<form id="leistForm" class="grid"><input type="hidden" id="l_id">
+<div><label>Art</label><select id="l_art"><option>BEL</option><option>BEB</option><option>MAT</option><option>SONST</option></select></div><div><label>Nummer *</label><input id="l_nummer" required></div>
+<div class="s2"><label>Bezeichnung *</label><input id="l_bezeichnung" required></div>
+<div><label>Einheit</label><input id="l_einheit" value="Stück"></div><div><label>Preis (€)</label><input id="l_preis" inputmode="decimal" value="0,00"></div>
+<div><label>USt %</label><select id="l_mwst"><option>7</option><option>19</option><option>0</option></select></div>
+<div class="bar" style="margin:0;align-self:end"><button class="primary" type="submit">Speichern</button><button type="button" onclick="leistForm.reset();l_id.value=''">Neu</button></div></form>
+<div class="bar"><input type="file" id="csvDatei" accept=".csv,text/csv" style="max-width:320px"><button onclick="csvImport()">CSV importieren</button></div>
+<table><thead><tr><th>Art</th><th>Nr.</th><th>Bezeichnung</th><th>Einheit</th><th class="r">Preis</th><th class="r">USt</th></tr></thead><tbody id="leistListe"></tbody></table></div></section>
+
+<section id="labor"><div class="card"><h2>Labor-Stammdaten</h2>
+<p class="muted">Diese Angaben erscheinen auf jeder Rechnung (§ 14 Abs. 4 UStG) und in der XRechnung. Bereits festgeschriebene Rechnungen behalten ihre Angaben unverändert.</p>
+<form id="laborForm" class="grid">
+<div class="s2"><label>Firmenname *</label><input id="b_name"></div><div class="s2"><label>Inhaber/Geschäftsführung (Ansprechpartner) *</label><input id="b_inhaber"></div>
+<div class="s2"><label>Straße *</label><input id="b_strasse"></div><div><label>PLZ *</label><input id="b_plz"></div><div><label>Ort *</label><input id="b_ort"></div>
+<div><label>Telefon *</label><input id="b_telefon"></div><div><label>E-Mail *</label><input id="b_email" type="email"></div><div><label>Steuernummer</label><input id="b_steuernummer"></div><div><label>USt-IdNr.</label><input id="b_ustid"></div>
+<div class="s2"><label>Handelsregister (falls eingetragen)</label><input id="b_handelsregister" placeholder="z. B. HRB 12345, AG München"></div><div><label>Land</label><input id="b_land" maxlength="2"></div><div><label>Zahlungsziel (Tage)</label><input id="b_zahlungsziel_tage" type="number" min="0"></div>
+<div class="s2"><label>IBAN *</label><input id="b_iban"></div><div><label>BIC</label><input id="b_bic"></div><div><label>Bank</label><input id="b_bank"></div>
+<div class="s2"><label>Standard-Herstellungsort *</label><input id="b_herstellungsort"></div><div><label>Herstellungsland</label><input id="b_herstellungsland" maxlength="2"></div><div><label>Rechnungspräfix</label><input id="b_rechnungspraefix"></div>
+<div class="s4"><label>Verantwortliche Person für die Einhaltung der Regulierungsvorschriften (PRRC, Art. 15 MDR)</label><input id="b_prrc"></div>
+<div class="s4 bar"><button class="primary" type="submit">Stammdaten speichern</button></div></form></div></section>
+
+<section id="protokoll"><div class="card"><h2>Änderungsprotokoll</h2><p class="muted">Unveränderliches Protokoll aller Vorgänge (GoBD-Verfahrensdokumentation).</p>
+<table><thead><tr><th>Zeit (UTC)</th><th>Aktion</th><th>Objekt</th><th>Details</th></tr></thead><tbody id="protListe"></tbody></table></div></section>
+</main><div id="toast" class="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const zahl=v=>{v=String(v??'').trim().replace(/\s|€/g,'');if(v.includes(','))v=v.replace(/\./g,'').replace(',','.');const n=Number(v);return isFinite(n)?n:NaN};
+const eur=n=>Number(n).toLocaleString('de-DE',{style:'currency',currency:'EUR'});
+const datum=s=>s?new Date(s+'T12:00:00').toLocaleDateString('de-DE'):'—';
+const heute=()=>new Date().toISOString().slice(0,10);
+let D={praxen:[],leistungen:[],rechnungen:[]},R=null;
+
+async function api(url,opt={}){const r=await fetch(url,{headers:{'Content-Type':'application/json'},...opt});let d=null;try{d=await r.json()}catch(e){}if(!r.ok)throw Error((d&&d.detail&&(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail)))||('Fehler '+r.status));return d}
+function toast(m,err=false){const t=$('toast');t.textContent=m;t.className='toast'+(err?' error':'');t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',err?7000:3500)}
+function tab(t){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));if(t==='protokoll')protokollLaden();window.scrollTo(0,0)}
+$('nav').onclick=e=>{if(e.target.dataset.t){if(e.target.dataset.t==='editor'&&!R)neueRechnung();else tab(e.target.dataset.t)}};
+
+// ---------------- Liste
+async function listeLaden(){D.rechnungen=await api('/api/abrechnung/rechnungen');listeZeigen()}
+function statusPill(r){if(r.typ==='384')return'<span class="pill storno">Storno</span>';return`<span class="pill ${r.status}">${{entwurf:'Entwurf',festgeschrieben:'Festgeschrieben',storniert:'Storniert'}[r.status]}</span>`}
+function listeZeigen(){const q=$('suche').value.toLowerCase();const z=D.rechnungen.filter(r=>JSON.stringify(r).toLowerCase().includes(q));
+$('rechListe').innerHTML=z.length?z.map(r=>`<tr class="klick" onclick="oeffnen(${r.id})"><td><b>${esc(r.nummer||'Entwurf #'+r.id)}</b></td><td>${statusPill(r)}</td><td>${r.abrechnungsart==='GKV'?'Kasse':'Privat'}</td><td>${esc(r.praxis)}</td><td class="hide-m">${esc(r.patient)}</td><td class="hide-m">${datum(r.rechnungsdatum||r.leistungsdatum)}</td><td class="r">${r.status==='entwurf'?'—':eur(r.brutto)}</td></tr>`).join(''):'<tr><td colspan="7" class="muted">Noch keine Rechnungen.</td></tr>'}
+
+// ---------------- Editor
+const FELDER=['praxis_id','abrechnungsart','leistungsdatum','patient','auftragsnummer','zahnangabe','versorgung','herstellungsort','herstellungsland','bemerkung'];
+async function neueRechnung(){const lab=await api('/api/abrechnung/labor');R={id:null,status:'entwurf',typ:'380',abrechnungsart:'GKV',leistungsdatum:heute(),herstellungsort:lab.herstellungsort,herstellungsland:lab.herstellungsland||'DE',positionen:[],materialien_liste:[],fehler:[],hinweise:[]};editorZeigen();tab('editor')}
+async function oeffnen(id){R=await api('/api/abrechnung/rechnungen/'+id);editorZeigen();tab('editor')}
+function praxisOptionen(){return'<option value="">– Praxis wählen –</option>'+D.praxen.map(p=>`<option value="${p.id}">${esc(p.name)}${p.zahnarzt?' – '+esc(p.zahnarzt):''}</option>`).join('')}
+function editorZeigen(){const fest=R.status!=='entwurf';
+$('edTitel').textContent=R.nummer?(R.typ==='384'?'Stornorechnung ':'Rechnung ')+R.nummer:(R.id?'Entwurf #'+R.id:'Neue Rechnung');$('edStatus').innerHTML=statusPill(R);
+$('e_praxis_id').innerHTML=praxisOptionen();if(fest&&R.praxis&&!D.praxen.some(p=>p.id==R.praxis_id))$('e_praxis_id').innerHTML+=`<option value="${R.praxis_id}">${esc(R.praxis.name)}</option>`;
+FELDER.forEach(k=>{$('e_'+k).value=R[k]??'';$('e_'+k).disabled=fest});
+$('katalogWahl').innerHTML=D.leistungen.map(l=>`<option value="${l.id}">${l.art} ${esc(l.nummer)} – ${esc(l.bezeichnung)} (${eur(l.preis)})</option>`).join('');
+document.querySelectorAll('#editor .bar button').forEach(b=>b.disabled=fest);
+posZeigen();matZeigen();pruefungZeigen();
+const a=[];if(!fest){a.push('<button class="primary" onclick="speichern()">Entwurf speichern</button>');if(R.id){a.push(`<a class="btn" target="_blank" href="/api/abrechnung/rechnungen/${R.id}/druck">Vorschau</a>`);a.push('<span class="sp"></span><button class="danger" onclick="entwurfLoeschen()">Entwurf löschen</button>');a.push('<button class="ok" onclick="festschreiben()">Festschreiben &amp; Nummer vergeben</button>')}}
+else{a.push(`<a class="btn primary" target="_blank" href="/api/abrechnung/rechnungen/${R.id}/druck">Drucken / PDF</a>`);a.push(`<a class="btn" href="/api/abrechnung/rechnungen/${R.id}/xrechnung.xml">XRechnung (XML)</a>`);a.push(`<a class="btn" href="/api/abrechnung/rechnungen/${R.id}/labor.xml">Labor-XML</a>`);
+if(R.status==='festgeschrieben'&&R.typ==='380')a.push('<span class="sp"></span><button class="danger" onclick="stornieren()">Stornieren</button>');if(R.storniert_durch)a.push(`<button onclick="oeffnen(${R.storniert_durch})">→ Stornorechnung</button>`);if(R.storno_von)a.push(`<button onclick="oeffnen(${R.storno_von})">→ Ursprungsrechnung</button>`)}
+$('edAktionen').innerHTML=a.join('')}
+function posZeigen(){const fest=R.status!=='entwurf',dis=fest?'disabled':'';
+$('posListe').innerHTML=R.positionen.map((p,i)=>`<tr><td><select ${dis} onchange="R.positionen[${i}].art=this.value;pruefungLokal()">${['BEL','BEB','MAT','SONST'].map(a=>`<option ${a===p.art?'selected':''}>${a}</option>`).join('')}</select></td>
+<td><input ${dis} value="${esc(p.nummer)}" oninput="R.positionen[${i}].nummer=this.value"></td><td><input ${dis} value="${esc(p.bezeichnung)}" oninput="R.positionen[${i}].bezeichnung=this.value"></td>
+<td><input ${dis} value="${esc(p.zahn)}" oninput="R.positionen[${i}].zahn=this.value"></td><td><input ${dis} inputmode="decimal" value="${esc(String(p.menge).replace('.',','))}" oninput="R.positionen[${i}].menge=this.value;summenZeigen()"></td>
+<td><input ${dis} value="${esc(p.einheit)}" oninput="R.positionen[${i}].einheit=this.value"></td><td><input ${dis} inputmode="decimal" value="${esc(String(p.einzelpreis).replace('.',','))}" oninput="R.positionen[${i}].einzelpreis=this.value;summenZeigen()"></td>
+<td><select ${dis} onchange="R.positionen[${i}].mwst=this.value;summenZeigen()">${['7','19','0'].map(s=>`<option ${s==String(p.mwst)?'selected':''}>${s}</option>`).join('')}</select></td><td class="r" id="pb${i}"></td>
+<td>${fest?'':`<button class="danger" onclick="R.positionen.splice(${i},1);posZeigen()">✕</button>`}</td></tr>`).join('')||'<tr><td colspan="10" class="muted">Noch keine Positionen.</td></tr>';summenZeigen()}
+function summenZeigen(){const s={};let netto=0;R.positionen.forEach((p,i)=>{const b=Math.round(zahl(p.menge)*zahl(p.einzelpreis)*100)/100;const el=$('pb'+i);if(el)el.textContent=isNaN(b)?'?':eur(b);s[p.mwst]=(s[p.mwst]||0)+(b||0);netto+=b||0});
+let mwst=0;const z=Object.keys(s).sort().map(k=>{const t=Math.round(s[k]*k)/100;mwst+=t;return`USt ${k} % auf ${eur(s[k])}: ${eur(t)}`});
+$('summen').innerHTML=`Netto: ${eur(netto)}<br>${z.join('<br>')}<br><b>Gesamt: ${eur(netto+mwst)}</b>`}
+function ausKatalog(){const l=D.leistungen.find(x=>x.id==$('katalogWahl').value);if(!l)return;R.positionen.push({art:l.art,nummer:l.nummer,bezeichnung:l.bezeichnung,zahn:'',menge:'1',einheit:l.einheit,einzelpreis:l.preis,mwst:l.mwst});posZeigen()}
+function posNeu(){R.positionen.push({art:'SONST',nummer:'',bezeichnung:'',zahn:'',menge:'1',einheit:'Stück',einzelpreis:'0,00',mwst:'7'});posZeigen()}
+function matZeigen(){const dis=R.status!=='entwurf'?'disabled':'';const k=['bezeichnung','hersteller','charge','ce','menge'];
+$('matListe').innerHTML=R.materialien_liste.map((m,i)=>`<tr>${k.map(f=>`<td><input ${dis} value="${esc(m[f])}" oninput="R.materialien_liste[${i}].${f}=this.value"></td>`).join('')}<td>${dis?'':`<button class="danger" onclick="R.materialien_liste.splice(${i},1);matZeigen()">✕</button>`}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">Keine Materialien erfasst.</td></tr>'}
+function matNeu(){R.materialien_liste.push({bezeichnung:'',hersteller:'',charge:'',ce:'',menge:''});matZeigen()}
+function pruefungLokal(){}
+function pruefungZeigen(){let h='';if(R.status==='entwurf'&&R.id){if(R.fehler?.length)h+=`<div class="meld f"><b>Vor dem Festschreiben zu beheben:</b><br>• ${R.fehler.map(esc).join('<br>• ')}</div>`;else h+='<div class="meld i">✓ Alle Pflichtangaben vorhanden – die Rechnung kann festgeschrieben werden.</div>';if(R.hinweise?.length)h+=`<div class="meld h"><b>Hinweise:</b><br>• ${R.hinweise.map(esc).join('<br>• ')}</div>`}
+if(R.status!=='entwurf')h+=`<div class="meld i">Festgeschrieben am ${esc(R.festgeschrieben_am)} · unveränderlich (GoBD) · Prüfsumme ${esc(R.hash.slice(0,16))}…${R.status==='storniert'?' · <b>storniert</b>':''}</div>`;$('pruefung').innerHTML=h}
+function sammeln(){const d={};FELDER.forEach(k=>d[k]=$('e_'+k).value.trim());d.praxis_id=d.praxis_id?Number(d.praxis_id):null;d.herstellungsland=d.herstellungsland.toUpperCase();
+for(const[i,p]of R.positionen.entries()){if(isNaN(zahl(p.menge))||isNaN(zahl(p.einzelpreis)))throw Error(`Position ${i+1}: Menge oder Preis ist keine Zahl.`)}
+d.positionen=R.positionen.map(p=>({...p,menge:String(zahl(p.menge)),einzelpreis:String(zahl(p.einzelpreis)),mwst:String(p.mwst)}));d.materialien=R.materialien_liste.filter(m=>Object.values(m).some(v=>String(v).trim()));return d}
+async function speichern(still=false){try{const d=sammeln();R=await api('/api/abrechnung/rechnungen'+(R.id?'/'+R.id:''),{method:R.id?'PUT':'POST',body:JSON.stringify(d)});editorZeigen();listeLaden();if(!still)toast('Entwurf gespeichert');return true}catch(e){toast(e.message,true);return false}}
+async function festschreiben(){if(!await speichern(true))return;if(R.fehler.length){toast('Bitte erst die rot markierten Pflichtangaben ergänzen.',true);return}
+if(!confirm('Rechnung jetzt festschreiben?\n\nDanach erhält sie eine fortlaufende Rechnungsnummer und kann nicht mehr geändert, sondern nur noch storniert werden (GoBD).'))return;
+try{R=await api(`/api/abrechnung/rechnungen/${R.id}/festschreiben`,{method:'POST'});editorZeigen();listeLaden();toast('Rechnung '+R.nummer+' festgeschrieben')}catch(e){toast(e.message,true)}}
+async function stornieren(){const g=prompt('Grund für das Storno (wird auf der Stornorechnung vermerkt):');if(!g)return;try{R=await api(`/api/abrechnung/rechnungen/${R.id}/storno`,{method:'POST',body:JSON.stringify({grund:g})});editorZeigen();listeLaden();toast('Stornorechnung '+R.nummer+' erstellt')}catch(e){toast(e.message,true)}}
+async function entwurfLoeschen(){if(!confirm('Entwurf löschen?'))return;try{await api('/api/abrechnung/rechnungen/'+R.id,{method:'DELETE'});R=null;listeLaden();tab('liste')}catch(e){toast(e.message,true)}}
+
+// ---------------- Praxen
+const PF=['name','zahnarzt','strasse','plz','ort','email','kundennummer','ustid'];
+async function praxenLaden(){D.praxen=await api('/api/abrechnung/praxen');$('praxisListe').innerHTML=D.praxen.map(p=>`<tr class="klick" onclick="praxisBearbeiten(${p.id})"><td><b>${esc(p.name)}</b></td><td>${esc(p.zahnarzt)}</td><td>${esc(p.plz)} ${esc(p.ort)}</td><td>${esc(p.email)}</td><td><button class="danger" onclick="event.stopPropagation();praxisArchiv(${p.id})">Archivieren</button></td></tr>`).join('')||'<tr><td colspan="5" class="muted">Noch keine Praxen angelegt.</td></tr>'}
+function praxisBearbeiten(id){const p=D.praxen.find(x=>x.id===id);$('p_id').value=id;PF.forEach(k=>$('p_'+k).value=p[k]||'');window.scrollTo(0,0)}
+$('praxisForm').onsubmit=async e=>{e.preventDefault();const d={};PF.forEach(k=>d[k]=$('p_'+k).value.trim());const id=$('p_id').value;try{await api('/api/abrechnung/praxen'+(id?'/'+id:''),{method:id?'PUT':'POST',body:JSON.stringify(d)});praxisForm.reset();$('p_id').value='';await praxenLaden();toast('Praxis gespeichert')}catch(x){toast(x.message,true)}};
+async function praxisArchiv(id){if(!confirm('Praxis archivieren? Bestehende Rechnungen bleiben erhalten.'))return;await api('/api/abrechnung/praxen/'+id,{method:'DELETE'});praxenLaden()}
+
+// ---------------- Leistungen
+const LF=['art','nummer','bezeichnung','einheit','preis','mwst'];
+async function leistungenLaden(){D.leistungen=await api('/api/abrechnung/leistungen');$('leistListe').innerHTML=D.leistungen.map(l=>`<tr class="klick" onclick="leistungBearbeiten(${l.id})"><td>${l.art}</td><td>${esc(l.nummer)}</td><td>${esc(l.bezeichnung)}</td><td>${esc(l.einheit)}</td><td class="r" style="${Number(l.preis)?'':'color:var(--red)'}">${eur(l.preis)}</td><td class="r">${l.mwst} %</td></tr>`).join('')}
+function leistungBearbeiten(id){const l=D.leistungen.find(x=>x.id===id);$('l_id').value=id;LF.forEach(k=>$('l_'+k).value=k==='preis'?String(l.preis).replace('.',','):l[k]);window.scrollTo(0,0)}
+$('leistForm').onsubmit=async e=>{e.preventDefault();const d={};LF.forEach(k=>d[k]=$('l_'+k).value.trim());const p=zahl(d.preis);if(isNaN(p)){toast('Preis ist keine Zahl',true);return}d.preis=String(p);const id=$('l_id').value;try{await api('/api/abrechnung/leistungen'+(id?'/'+id:''),{method:id?'PUT':'POST',body:JSON.stringify(d)});leistForm.reset();$('l_id').value='';await leistungenLaden();toast('Leistung gespeichert')}catch(x){toast(x.message,true)}};
+async function csvImport(){const f=$('csvDatei').files[0];if(!f){toast('Bitte CSV-Datei wählen',true);return}try{const r=await api('/api/abrechnung/leistungen/import',{method:'POST',headers:{'Content-Type':'text/plain'},body:await f.text()});await leistungenLaden();toast(r.importiert+' Leistungen importiert')}catch(e){toast(e.message,true)}}
+
+// ---------------- Labor
+const BF=['name','inhaber','strasse','plz','ort','land','telefon','email','steuernummer','ustid','handelsregister','iban','bic','bank','zahlungsziel_tage','herstellungsort','herstellungsland','prrc','rechnungspraefix'];
+async function laborLaden(){const l=await api('/api/abrechnung/labor');BF.forEach(k=>$('b_'+k).value=l[k]??'')}
+$('laborForm').onsubmit=async e=>{e.preventDefault();const d={};BF.forEach(k=>d[k]=$('b_'+k).value.trim());try{await api('/api/abrechnung/labor',{method:'PUT',body:JSON.stringify(d)});toast('Stammdaten gespeichert')}catch(x){toast(x.message,true)}};
+
+async function protokollLaden(){const p=await api('/api/abrechnung/protokoll');$('protListe').innerHTML=p.map(z=>`<tr><td>${esc(z.zeit)}</td><td>${esc(z.aktion)}</td><td>${esc(z.objekt)}</td><td>${esc(z.details)}</td></tr>`).join('')}
+async function statusLaden(){const s=await api('/api/abrechnung/status');if(!s.speicher_dauerhaft)$('speicherWarnung').innerHTML='<div class="meld f"><b>Achtung:</b> Der Server speichert Daten nur temporär (Serverless/Vercel). Für den Echtbetrieb muss die Abrechnung auf einem Server mit dauerhaftem Speicher laufen (Umgebungsvariable ABRECHNUNG_DB) – sonst gehen Rechnungen verloren und die Aufbewahrungspflicht wird verletzt.</div>';
+if(!s.passwortschutz)$('speicherWarnung').innerHTML+='<div class="meld h"><b>Kein Passwortschutz:</b> Bitte die Umgebungsvariable ABRECHNUNG_PASSWORT setzen – Patientendaten sind Gesundheitsdaten (Art. 9 DSGVO).</div>';
+$('kette').textContent=s.kette.ok?`✓ Manipulationsschutz: Prüfsummenkette über ${s.kette.geprueft} Rechnungen intakt.`:`✗ Prüfsummenkette verletzt bei Rechnung ${s.kette.fehler_bei}!`}
+(async()=>{try{await Promise.all([listeLaden(),praxenLaden(),leistungenLaden(),laborLaden(),statusLaden()])}catch(e){toast(e.message,true)}})();
+</script></body></html>

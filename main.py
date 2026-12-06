@@ -7,7 +7,10 @@ import os
 import urllib.request
 import urllib.error
 
+from abrechnung import router as abrechnung_router
+
 app = FastAPI(title="To Smile AuftragsApp")
+app.include_router(abrechnung_router)
 # Deployment-Version: 2026-08-18 15:16 – Auftragsoberfläche
 
 
@@ -87,7 +90,7 @@ input,select,textarea{width:100%;border:1px solid #cbd7df;border-radius:10px;pad
 dialog{border:0;border-radius:18px;padding:0;width:min(92vw,620px);box-shadow:0 20px 70px #10283e55}dialog::backdrop{background:#0d263b88}.modalhead{padding:17px 19px;background:var(--blue);color:white;font-size:18px;font-weight:800}.form{padding:18px}.formactions{display:flex;justify-content:flex-end;gap:9px;margin-top:18px}.toast{position:fixed;left:50%;bottom:25px;transform:translateX(-50%);background:#18354c;color:white;padding:12px 17px;border-radius:12px;z-index:20;display:none;max-width:90%;text-align:center}.toast.error{background:#9d2929}
 @media(max-width:560px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}.tools{flex-wrap:wrap}.tools input{flex-basis:100%}}
 </style></head><body>
-<header><div class="head"><div class="brand">TO SMILE <small>Aufträge & Erinnerungen</small><div class="mailstate" id="mailState">Mail wird geprüft …</div></div><button class="plus" onclick="openForm()" aria-label="Auftrag anlegen">＋</button></div></header>
+<header><div class="head"><div class="brand">TO SMILE <small>Aufträge & Erinnerungen</small><div class="mailstate" id="mailState">Mail wird geprüft …</div><a href="/abrechnung" style="color:white;font-size:12px;font-weight:700">→ Abrechnung</a></div><button class="plus" onclick="openForm()" aria-label="Auftrag anlegen">＋</button></div></header>
 <main><section class="stats"><div class="stat"><b id="openCount">0</b><span>Offen</span></div><div class="stat due"><b id="dueCount">0</b><span>Heute fällig</span></div><div class="stat late"><b id="lateCount">0</b><span>Überfällig</span></div></section>
 <div class="tools"><input id="search" placeholder="Praxis, Patient oder Auftrag suchen …" oninput="render()"><button onclick="exportCSV()">CSV Export</button><button onclick="checkMails(true)" class="mail">Hinweise senden</button></div><div id="list"></div></main>
 <dialog id="formDialog"><div class="modalhead" id="formTitle">Neuen Auftrag anlegen</div><form class="form" id="orderForm"><input type="hidden" id="editId"><div class="grid">
