@@ -29,7 +29,7 @@ label{font-size:11px;font-weight:700;color:#526a7d;display:block;margin:0 0 4px}
 @media(max-width:760px){.grid{grid-template-columns:1fr 1fr}.s2{grid-column:span 2}.hide-m{display:none}}
 </style></head><body>
 <header><div class="head"><div class="brand">TO SMILE <small>Laborabrechnung · BEL II / BEB · XRechnung</small></div><a href="/">← Aufträge</a></div>
-<nav id="nav"><button data-t="liste" class="on">Rechnungen</button><button data-t="editor">Rechnung bearbeiten</button><button data-t="praxen">Praxen</button><button data-t="leistungen">Leistungen</button><button data-t="labor">Labor-Stammdaten</button><button data-t="protokoll">Protokoll</button></nav></header>
+<nav id="nav"><button data-t="liste" class="on">Rechnungen</button><button data-t="op">Offene Posten</button><button data-t="editor">Rechnung bearbeiten</button><button data-t="praxen">Praxen</button><button data-t="leistungen">Leistungen</button><button data-t="labor">Labor-Stammdaten</button><button data-t="protokoll">Protokoll</button></nav></header>
 <main>
 <div id="speicherWarnung"></div>
 
@@ -39,6 +39,11 @@ label{font-size:11px;font-weight:700;color:#526a7d;display:block;margin:0 0 4px}
 <a class="btn" href="/api/abrechnung/export/rechnungen.csv">CSV-Export (GoBD)</a></div>
 <table><thead><tr><th>Nummer</th><th>Status</th><th>Art</th><th>Praxis</th><th class="hide-m">Patient</th><th class="hide-m">Datum</th><th class="r">Brutto</th></tr></thead><tbody id="rechListe"></tbody></table>
 <div id="kette" class="muted" style="margin-top:10px"></div></div></section>
+
+<section id="op"><div class="card"><div class="bar"><h2 style="margin:0">Offene Posten</h2><span class="sp"></span>
+<label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="opAlle" style="width:auto" onchange="opLaden()"> auch bezahlte zeigen</label></div>
+<div id="opSumme" class="muted"></div>
+<table><thead><tr><th>Nummer</th><th>Praxis</th><th class="hide-m">Fällig</th><th class="r">Betrag</th><th class="r">Offen</th><th>Status</th><th>Mahnstufe</th></tr></thead><tbody id="opListe"></tbody></table></div></section>
 
 <section id="editor"><div class="card">
 <div class="bar"><h2 style="margin:0" id="edTitel">Neue Rechnung</h2><span class="sp"></span><span id="edStatus"></span></div>
@@ -63,6 +68,7 @@ label{font-size:11px;font-weight:700;color:#526a7d;display:block;margin:0 0 4px}
 <label>Bemerkung</label><textarea id="e_bemerkung" rows="2"></textarea>
 <div id="pruefung"></div>
 <div class="bar" id="edAktionen"></div>
+<div id="kontoBereich"></div>
 </div></section>
 
 <section id="praxen"><div class="card"><h2>Praxen</h2>
@@ -94,11 +100,20 @@ label{font-size:11px;font-weight:700;color:#526a7d;display:block;margin:0 0 4px}
 <div class="s2"><label>IBAN *</label><input id="b_iban"></div><div><label>BIC</label><input id="b_bic"></div><div><label>Bank</label><input id="b_bank"></div>
 <div class="s2"><label>Standard-Herstellungsort *</label><input id="b_herstellungsort"></div><div><label>Herstellungsland</label><input id="b_herstellungsland" maxlength="2"></div><div><label>Rechnungspräfix</label><input id="b_rechnungspraefix"></div>
 <div class="s4"><label>Verantwortliche Person für die Einhaltung der Regulierungsvorschriften (PRRC, Art. 15 MDR)</label><input id="b_prrc"></div>
+<div class="s4"><h3 style="margin:6px 0 0">Mahnwesen</h3></div>
+<div><label>Mahnfrist (Tage)</label><input id="b_mahnfrist_tage" type="number" min="1"></div><div><label>Mahngebühr ab 1. Mahnung (€)</label><input id="b_mahngebuehr" inputmode="decimal"></div>
+<div class="s2"><label>Basiszinssatz in % (für Verzugszinsen)</label><input id="b_basiszinssatz" inputmode="decimal" placeholder="aktueller Wert: bundesbank.de → Basiszinssatz"></div>
+<div class="s4 muted">Der Basiszinssatz ändert sich jeweils zum 1. Januar und 1. Juli – bitte dann aktualisieren. Verzugszinsen = Basiszinssatz + 9 Prozentpunkte (§ 288 Abs. 2 BGB). Die Mahngebühr sollte nur die tatsächlichen Kosten (Porto, Material) abdecken.</div>
 <div class="s4 bar"><button class="primary" type="submit">Stammdaten speichern</button></div></form></div></section>
 
 <section id="protokoll"><div class="card"><h2>Änderungsprotokoll</h2><p class="muted">Unveränderliches Protokoll aller Vorgänge (GoBD-Verfahrensdokumentation).</p>
 <table><thead><tr><th>Zeit (UTC)</th><th>Aktion</th><th>Objekt</th><th>Details</th></tr></thead><tbody id="protListe"></tbody></table></div></section>
 </main><div id="toast" class="toast"></div>
+<dialog id="mahnDialog" style="border:0;border-radius:16px;padding:0;width:min(94vw,520px)"><div style="background:var(--blue);color:#fff;padding:14px 18px;font-weight:800" id="mahnTitel">Mahnung</div>
+<div style="padding:16px"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="mPauschale" style="width:auto" onchange="mahnVorschau()"> Verzugspauschale 40 € (§ 288 Abs. 5 BGB, ab 1. Mahnung, einmalig)</label>
+<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="mZinsen" style="width:auto" onchange="mahnVorschau()"> Verzugszinsen berechnen (§ 288 Abs. 2 BGB)</label>
+<div id="mahnVorschau" style="margin-top:12px"></div>
+<div class="bar" style="justify-content:flex-end"><button onclick="mahnDialog.close()">Abbrechen</button><button class="primary" onclick="mahnungErstellen()">Mahnung erstellen</button></div></div></dialog>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -110,7 +125,7 @@ let D={praxen:[],leistungen:[],rechnungen:[]},R=null;
 
 async function api(url,opt={}){const r=await fetch(url,{headers:{'Content-Type':'application/json'},...opt});let d=null;try{d=await r.json()}catch(e){}if(!r.ok)throw Error((d&&d.detail&&(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail)))||('Fehler '+r.status));return d}
 function toast(m,err=false){const t=$('toast');t.textContent=m;t.className='toast'+(err?' error':'');t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',err?7000:3500)}
-function tab(t){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));if(t==='protokoll')protokollLaden();window.scrollTo(0,0)}
+function tab(t){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));if(t==='protokoll')protokollLaden();if(t==='op')opLaden();window.scrollTo(0,0)}
 $('nav').onclick=e=>{if(e.target.dataset.t){if(e.target.dataset.t==='editor'&&!R)neueRechnung();else tab(e.target.dataset.t)}};
 
 // ---------------- Liste
@@ -132,9 +147,9 @@ $('katalogWahl').innerHTML=D.leistungen.map(l=>`<option value="${l.id}">${l.art}
 document.querySelectorAll('#editor .bar button').forEach(b=>b.disabled=fest);
 posZeigen();matZeigen();pruefungZeigen();
 const a=[];if(!fest){a.push('<button class="primary" onclick="speichern()">Entwurf speichern</button>');if(R.id){a.push(`<a class="btn" target="_blank" href="/api/abrechnung/rechnungen/${R.id}/druck">Vorschau</a>`);a.push('<span class="sp"></span><button class="danger" onclick="entwurfLoeschen()">Entwurf löschen</button>');a.push('<button class="ok" onclick="festschreiben()">Festschreiben &amp; Nummer vergeben</button>')}}
-else{a.push(`<a class="btn primary" target="_blank" href="/api/abrechnung/rechnungen/${R.id}/druck">Drucken / PDF</a>`);a.push(`<a class="btn" href="/api/abrechnung/rechnungen/${R.id}/xrechnung.xml">XRechnung (XML)</a>`);a.push(`<a class="btn" href="/api/abrechnung/rechnungen/${R.id}/labor.xml">Labor-XML</a>`);
+else{a.push(`<a class="btn primary" target="_blank" href="/api/abrechnung/rechnungen/${R.id}/druck">Drucken / PDF</a>`);a.push(`<a class="btn" href="/api/abrechnung/rechnungen/${R.id}/xrechnung.xml">XRechnung (XML)</a>`);a.push(`<a class="btn" href="/api/abrechnung/rechnungen/${R.id}/labor.xml">Labor-XML</a>`);a.push('<button onclick="rechnungSenden()">✉ Per E-Mail senden</button>');
 if(R.status==='festgeschrieben'&&R.typ==='380')a.push('<span class="sp"></span><button class="danger" onclick="stornieren()">Stornieren</button>');if(R.storniert_durch)a.push(`<button onclick="oeffnen(${R.storniert_durch})">→ Stornorechnung</button>`);if(R.storno_von)a.push(`<button onclick="oeffnen(${R.storno_von})">→ Ursprungsrechnung</button>`)}
-$('edAktionen').innerHTML=a.join('')}
+$('edAktionen').innerHTML=a.join('');kontoZeigen()}
 function posZeigen(){const fest=R.status!=='entwurf',dis=fest?'disabled':'';
 $('posListe').innerHTML=R.positionen.map((p,i)=>`<tr><td><select ${dis} onchange="R.positionen[${i}].art=this.value;pruefungLokal()">${['BEL','BEB','MAT','SONST'].map(a=>`<option ${a===p.art?'selected':''}>${a}</option>`).join('')}</select></td>
 <td><input ${dis} value="${esc(p.nummer)}" oninput="R.positionen[${i}].nummer=this.value"></td><td><input ${dis} value="${esc(p.bezeichnung)}" oninput="R.positionen[${i}].bezeichnung=this.value"></td>
@@ -178,13 +193,55 @@ $('leistForm').onsubmit=async e=>{e.preventDefault();const d={};LF.forEach(k=>d[
 async function csvImport(){const f=$('csvDatei').files[0];if(!f){toast('Bitte CSV-Datei wählen',true);return}try{const r=await api('/api/abrechnung/leistungen/import',{method:'POST',headers:{'Content-Type':'text/plain'},body:await f.text()});await leistungenLaden();toast(r.importiert+' Leistungen importiert')}catch(e){toast(e.message,true)}}
 
 // ---------------- Labor
-const BF=['name','inhaber','strasse','plz','ort','land','telefon','email','steuernummer','ustid','handelsregister','iban','bic','bank','zahlungsziel_tage','herstellungsort','herstellungsland','prrc','rechnungspraefix'];
+const BF=['name','inhaber','strasse','plz','ort','land','telefon','email','steuernummer','ustid','handelsregister','iban','bic','bank','zahlungsziel_tage','herstellungsort','herstellungsland','prrc','rechnungspraefix','mahnfrist_tage','mahngebuehr','basiszinssatz'];
 async function laborLaden(){const l=await api('/api/abrechnung/labor');BF.forEach(k=>$('b_'+k).value=l[k]??'')}
 $('laborForm').onsubmit=async e=>{e.preventDefault();const d={};BF.forEach(k=>d[k]=$('b_'+k).value.trim());try{await api('/api/abrechnung/labor',{method:'PUT',body:JSON.stringify(d)});toast('Stammdaten gespeichert')}catch(x){toast(x.message,true)}};
 
 async function protokollLaden(){const p=await api('/api/abrechnung/protokoll');$('protListe').innerHTML=p.map(z=>`<tr><td>${esc(z.zeit)}</td><td>${esc(z.aktion)}</td><td>${esc(z.objekt)}</td><td>${esc(z.details)}</td></tr>`).join('')}
 async function statusLaden(){const s=await api('/api/abrechnung/status');if(!s.speicher_dauerhaft)$('speicherWarnung').innerHTML='<div class="meld f"><b>Achtung:</b> Der Server speichert Daten nur temporär (Serverless/Vercel). Für den Echtbetrieb muss die Abrechnung auf einem Server mit dauerhaftem Speicher laufen (Umgebungsvariable ABRECHNUNG_DB) – sonst gehen Rechnungen verloren und die Aufbewahrungspflicht wird verletzt.</div>';
 if(!s.passwortschutz)$('speicherWarnung').innerHTML+='<div class="meld h"><b>Kein Passwortschutz:</b> Bitte die Umgebungsvariable ABRECHNUNG_PASSWORT setzen – Patientendaten sind Gesundheitsdaten (Art. 9 DSGVO).</div>';
+if(!s.mail_bereit)$('speicherWarnung').innerHTML+='<div class="meld i">E-Mail-Versand ist nicht eingerichtet (RESEND_API_KEY). Rechnungen können trotzdem gedruckt und als XML heruntergeladen werden.</div>';
 $('kette').textContent=s.kette.ok?`✓ Manipulationsschutz: Prüfsummenkette über ${s.kette.geprueft} Rechnungen intakt.`:`✗ Prüfsummenkette verletzt bei Rechnung ${s.kette.fehler_bei}!`}
-(async()=>{try{await Promise.all([listeLaden(),praxenLaden(),leistungenLaden(),laborLaden(),statusLaden()])}catch(e){toast(e.message,true)}})();
+// ---------------- Offene Posten, Zahlungen, Mahnungen, Versand
+const ZUSTAND={offen:['Offen',''],teilbezahlt:['Teilbezahlt','entwurf'],ueberfaellig:['Überfällig','storniert'],bezahlt:['Bezahlt',''],storniert:['Storniert','storniert'],storno:['Storno','storno']};
+const zustandPill=z=>`<span class="pill ${ZUSTAND[z][1]}">${ZUSTAND[z][0]}</span>`;
+const MAHN=['—','Erinnerung','1. Mahnung','2. Mahnung'];
+async function opLaden(){const op=await api('/api/abrechnung/offene-posten'+($('opAlle').checked?'?alle=true':''));
+const offen=op.reduce((s,o)=>s+Number(o.offen),0),ueber=op.filter(o=>o.zustand==='ueberfaellig');
+$('opSumme').innerHTML=`Offen gesamt: <b>${eur(offen)}</b> · davon überfällig: <b style="color:var(--red)">${eur(ueber.reduce((s,o)=>s+Number(o.offen),0))}</b> (${ueber.length} Rechnungen)`;
+$('opListe').innerHTML=op.map(o=>`<tr class="klick" onclick="oeffnen(${o.id})"><td><b>${esc(o.nummer)}</b></td><td>${esc(o.praxis)}</td><td class="hide-m">${datum(o.faellig)}${o.tage_ueberfaellig?` <span class="muted">(+${o.tage_ueberfaellig} T.)</span>`:''}</td><td class="r">${eur(o.brutto)}</td><td class="r"><b>${eur(o.offen)}</b></td><td>${zustandPill(o.zustand)}</td><td>${MAHN[o.mahnstufe]}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">Keine offenen Posten. 🎉</td></tr>'}
+async function kontoZeigen(){const k=$('kontoBereich');if(!R.id||R.status==='entwurf'||R.typ==='384'){k.innerHTML='';return}
+const d=await api(`/api/abrechnung/rechnungen/${R.id}/konto`);const p=d.posten;
+let h=`<h3>Zahlungen</h3><div class="meld ${p.zustand==='ueberfaellig'?'f':p.zustand==='bezahlt'?'i':'h'}">${zustandPill(p.zustand)} &nbsp; Bezahlt: <b>${eur(p.bezahlt)}</b> · Offen: <b>${eur(p.offen)}</b> · fällig am ${datum(R.faellig)}${p.tage_ueberfaellig?` (seit ${p.tage_ueberfaellig} Tagen überfällig)`:''}</div>`;
+h+='<table><thead><tr><th>Datum</th><th class="r">Betrag</th><th>Art</th><th>Bemerkung</th><th></th></tr></thead><tbody>'+(d.zahlungen.map(z=>`<tr style="${z.storniert?'text-decoration:line-through;color:#999':''}"><td>${datum(z.datum)}</td><td class="r">${eur(z.betrag)}</td><td>${esc(z.art)}</td><td>${esc(z.bemerkung)}</td><td>${z.storniert?'storniert':`<button class="danger" onclick="zahlungStorno(${z.id})">Stornieren</button>`}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">Noch keine Zahlung erfasst.</td></tr>')+'</tbody></table>';
+if(R.status==='festgeschrieben'&&Number(p.offen)>0)h+=`<div class="grid" style="margin-top:10px"><div><label>Zahlungsdatum</label><input type="date" id="z_datum" value="${heute()}"></div><div><label>Betrag (€)</label><input id="z_betrag" inputmode="decimal" value="${String(p.offen).replace('.',',')}"></div><div><label>Art</label><select id="z_art"><option>Überweisung</option><option>Lastschrift</option><option>Bar</option><option>Verrechnung</option></select></div><div style="align-self:end"><button class="ok" onclick="zahlungErfassen()">Zahlung erfassen</button></div><div class="s4"><input id="z_bemerkung" placeholder="Bemerkung (optional, z. B. Kontoauszug-Nr.)"></div></div>`;
+h+='<h3>Mahnungen</h3><table><thead><tr><th>Stufe</th><th>Datum</th><th>Frist</th><th class="r">Gesamt</th><th></th></tr></thead><tbody>'+(d.mahnungen.map(m=>{const g=Number(m.offen)+Number(m.gebuehr)+Number(m.pauschale)+Number(m.zinsen)+Number(m.fruehere_kosten);return`<tr><td>${esc(m.bezeichnung)}</td><td>${datum(m.datum)}</td><td>${datum(m.frist)}</td><td class="r">${eur(g)}</td><td><a class="btn" target="_blank" href="/api/abrechnung/mahnungen/${m.id}/druck">Drucken</a> <button onclick="mahnungSenden(${m.id})">✉ Senden</button></td></tr>`}).join('')||'<tr><td colspan="5" class="muted">Keine Mahnungen.</td></tr>')+'</tbody></table>';
+const letzte=d.mahnungen[d.mahnungen.length-1];
+if(p.zustand==='ueberfaellig'&&p.mahnstufe<3){if(letzte&&letzte.frist>=heute())h+=`<p class="muted">Nächste Mahnstufe nach Fristablauf möglich (ab ${datum(new Date(new Date(letzte.frist+'T12:00:00').getTime()+864e5).toISOString().slice(0,10))}).</p>`;else h+=`<div class="bar"><button class="danger" onclick="mahnDialogOeffnen()">${MAHN[p.mahnstufe+1]} erstellen …</button></div>`}
+if(p.mahnstufe>=3&&p.zustand==='ueberfaellig')h+='<div class="meld f">Letzte Mahnstufe erreicht – gerichtliches Mahnverfahren (online-mahnantrag.de) oder Inkasso prüfen.</div>';
+if(d.versand.length)h+='<h3>E-Mail-Versand</h3><table><tbody>'+d.versand.map(v=>`<tr><td>${esc(v.zeit)}</td><td>${v.art==='mahnung'?'Mahnung':'Rechnung'}</td><td>${esc(v.empfaenger)}</td><td>${esc(v.ergebnis)}</td></tr>`).join('')+'</tbody></table>';
+k.innerHTML=h}
+async function zahlungErfassen(){const b=zahl($('z_betrag').value);if(isNaN(b)){toast('Betrag ist keine Zahl',true);return}try{await api(`/api/abrechnung/rechnungen/${R.id}/zahlungen`,{method:'POST',body:JSON.stringify({datum:$('z_datum').value,betrag:String(b),art:$('z_art').value,bemerkung:$('z_bemerkung').value})});toast('Zahlung erfasst');kontoZeigen()}catch(e){toast(e.message,true)}}
+async function zahlungStorno(id){if(!confirm('Diese Zahlung als falsch erfasst stornieren?'))return;try{await api(`/api/abrechnung/zahlungen/${id}/storno`,{method:'POST'});kontoZeigen()}catch(e){toast(e.message,true)}}
+function mahnDialogOeffnen(){$('mPauschale').checked=false;$('mZinsen').checked=false;mahnDialog.showModal();mahnVorschau()}
+const mahnOpt=()=>JSON.stringify({pauschale:$('mPauschale').checked,zinsen:$('mZinsen').checked});
+async function mahnVorschau(){try{const v=await api(`/api/abrechnung/rechnungen/${R.id}/mahnung/vorschau`,{method:'POST',body:mahnOpt()});$('mahnTitel').textContent=v.bezeichnung+' zu '+R.nummer;
+const z=[['Offener Betrag',v.offen],['Kosten früherer Mahnungen',v.fruehere_kosten],['Mahngebühr',v.gebuehr],['Verzugspauschale',v.pauschale],['Verzugszinsen'+(v.zinssatz?' ('+v.zinssatz+')':''),v.zinsen]].filter((x,i)=>i===0||Number(x[1])>0);
+$('mahnVorschau').innerHTML='<table>'+z.map(x=>`<tr><td>${esc(x[0])}</td><td class="r">${eur(x[1])}</td></tr>`).join('')+`<tr><td><b>Gesamt</b></td><td class="r"><b>${eur(v.gesamt)}</b></td></tr></table><p class="muted">Zahlungsfrist: ${datum(v.frist)}</p>`+(v.hinweise.length?`<div class="meld h">${v.hinweise.map(esc).join('<br>')}</div>`:'')}catch(e){$('mahnVorschau').innerHTML=`<div class="meld f">${esc(e.message)}</div>`}}
+async function mahnungErstellen(){try{const m=await api(`/api/abrechnung/rechnungen/${R.id}/mahnung`,{method:'POST',body:mahnOpt()});mahnDialog.close();toast(m.bezeichnung+' erstellt');window.open(`/api/abrechnung/mahnungen/${m.id}/druck`,'_blank');kontoZeigen()}catch(e){toast(e.message,true)}}
+async function mailAn(standard){const e=prompt('E-Mail an folgende Adresse senden:',standard||'');return e&&e.trim()}
+async function rechnungSenden(){const e=await mailAn(R.praxis?.email);if(!e)return;try{await api(`/api/abrechnung/rechnungen/${R.id}/senden`,{method:'POST',body:JSON.stringify({empfaenger:e})});toast('Rechnung an '+e+' gesendet');kontoZeigen()}catch(x){toast(x.message,true);kontoZeigen()}}
+async function mahnungSenden(id){const e=await mailAn(R.praxis?.email);if(!e)return;try{await api(`/api/abrechnung/mahnungen/${id}/senden`,{method:'POST',body:JSON.stringify({empfaenger:e})});toast('Mahnung an '+e+' gesendet');kontoZeigen()}catch(x){toast(x.message,true);kontoZeigen()}}
+
+// ---------------- Rechnung aus Auftrag (Übergabe von der Auftrags-App)
+async function vorlageAusAuftrag(){const roh=sessionStorage.getItem('tosmile_rechnung_vorlage');if(!roh)return;sessionStorage.removeItem('tosmile_rechnung_vorlage');
+const o=JSON.parse(roh);const vorhanden=D.rechnungen.find(r=>r.auftragsnummer&&r.auftragsnummer===o.number&&r.typ==='380'&&r.status!=='storniert');
+if(vorhanden&&!confirm(`Für Auftrag ${o.number} gibt es schon ${vorhanden.nummer?'die Rechnung '+vorhanden.nummer:'einen Entwurf'}. Trotzdem einen neuen Entwurf anlegen?`)){oeffnen(vorhanden.id);return}
+await neueRechnung();const name=String(o.practice||'').trim().toLowerCase();
+const praxis=D.praxen.find(p=>p.name.trim().toLowerCase()===name)||D.praxen.find(p=>name&&(p.name.toLowerCase().includes(name)||name.includes(p.name.toLowerCase())));
+Object.assign(R,{auftragsnummer:o.number||'',patient:o.patient||'',versorgung:o.work||'',bemerkung:o.notes||'',praxis_id:praxis?praxis.id:null});
+if(o.done&&o.doneDate)R.leistungsdatum=o.doneDate;editorZeigen();
+toast(praxis?`Entwurf aus Auftrag ${o.number} – bitte Positionen ergänzen.`:`Praxis „${o.practice}“ ist noch nicht angelegt – bitte unter „Praxen“ anlegen und hier auswählen.`,!praxis)}
+
+(async()=>{try{await Promise.all([listeLaden(),praxenLaden(),leistungenLaden(),laborLaden(),statusLaden()]);await vorlageAusAuftrag()}catch(e){toast(e.message,true)}})();
 </script></body></html>

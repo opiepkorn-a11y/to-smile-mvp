@@ -161,3 +161,55 @@ def dokument(r: dict, mit_erklaerung: bool = True) -> str:
     return (f"<!doctype html><html lang=de><head><meta charset=utf-8><title>{titel}</title>"
             f"<style>{STIL}</style></head><body><button class=knopf onclick=print()>Drucken / PDF</button>"
             f"{teile}</body></html>")
+
+
+def mahnung_html(m: dict, r: dict) -> str:
+    """Zahlungserinnerung / Mahnung als druckbares Dokument."""
+    lab, pr = r["labor"], r["praxis"] or {}
+    zeilen = [("Offener Rechnungsbetrag", m["offen"])]
+    if dez(m.get("fruehere_kosten", 0)) > 0:
+        zeilen.append(("Kosten früherer Mahnungen", m["fruehere_kosten"]))
+    if dez(m["gebuehr"]) > 0:
+        zeilen.append(("Mahngebühr", m["gebuehr"]))
+    if dez(m["pauschale"]) > 0:
+        zeilen.append(("Verzugspauschale (§ 288 Abs. 5 BGB)", m["pauschale"]))
+    if dez(m["zinsen"]) > 0:
+        zeilen.append((f"Verzugszinsen (§ 288 Abs. 2 BGB), {m['zinssatz']}", m["zinsen"]))
+    tabelle = "".join(f"<tr><td>{_e(t)}</td><td class=r>{_eur(b)}</td></tr>" for t, b in zeilen)
+    if m["stufe"] == 1:
+        text = (f"sicher ist es Ihrer Aufmerksamkeit entgangen: Unsere Rechnung {_e(r['nummer'])} vom "
+                f"{_datum(r['rechnungsdatum'])} (Patient: {_e(r['patient'])}) war am {_datum(r['faellig'])} fällig "
+                "und ist noch nicht vollständig beglichen. Wir bitten Sie, den offenen Betrag bis zum unten "
+                "genannten Datum zu überweisen.")
+    elif m["stufe"] == 2:
+        text = (f"leider konnten wir zu unserer Rechnung {_e(r['nummer'])} vom {_datum(r['rechnungsdatum'])} "
+                f"(Patient: {_e(r['patient'])}) trotz Zahlungserinnerung keinen vollständigen Zahlungseingang "
+                "feststellen. Wir fordern Sie auf, den unten aufgeführten Gesamtbetrag bis zum genannten Datum "
+                "zu zahlen.")
+    else:
+        text = (f"trotz Zahlungserinnerung und Mahnung ist unsere Rechnung {_e(r['nummer'])} vom "
+                f"{_datum(r['rechnungsdatum'])} (Patient: {_e(r['patient'])}) weiterhin offen. Wir fordern Sie "
+                "letztmalig auf, den Gesamtbetrag bis zum unten genannten Datum zu zahlen. Nach Ablauf der Frist "
+                "werden wir die Forderung ohne weitere Ankündigung gerichtlich geltend machen bzw. einem "
+                "Inkassounternehmen übergeben.")
+    teil = (f'<div class="seite"><div class="kopf"><div><div class="absz">{_e(lab.get("name"))} · '
+            f'{_e(lab.get("strasse"))} · {_e(lab.get("plz"))} {_e(lab.get("ort"))}</div><br>'
+            f'<b>{_e(pr.get("name"))}</b><br>{_e(pr.get("zahnarzt"))}<br>{_e(pr.get("strasse"))}<br>'
+            f'{_e(pr.get("plz"))} {_e(pr.get("ort"))}</div><div class="labor"><b>{_e(lab.get("name"))}</b><br>'
+            f'{_e(lab.get("strasse"))}<br>{_e(lab.get("plz"))} {_e(lab.get("ort"))}<br>Tel. {_e(lab.get("telefon"))}'
+            f'<br>{_e(lab.get("email"))}<br><br>{_datum(m["datum"])}</div></div>'
+            f'<h1>{_e(m["bezeichnung"])} zu Rechnung {_e(r["nummer"])}</h1>'
+            f'<p>Sehr geehrte Damen und Herren,</p><p>{text}</p>'
+            f'<table class="summen" style="width:100%">{tabelle}<tr class="end"><td>Zu zahlender Gesamtbetrag</td>'
+            f'<td class=r>{_eur(m["gesamt"])}</td></tr></table>'
+            f'<p><b>Zahlungsfrist: {_datum(m["frist"])}</b><br>Bitte überweisen Sie auf das unten genannte Konto, '
+            f'Verwendungszweck: {_e(r["nummer"])}.</p>'
+            '<p>Sollten Sie die Zahlung inzwischen veranlasst haben, betrachten Sie dieses Schreiben bitte als '
+            'gegenstandslos.</p><p>Mit freundlichen Grüßen<br><br>' + _e(lab.get("inhaber")) + '<br>'
+            + _e(lab.get("name")) + '</p>'
+            f'<div class="fuss"><div>{_e(lab.get("name"))}<br>Inhaber/GF: {_e(lab.get("inhaber"))}</div>'
+            f'<div>{"Steuernr.: " + _e(lab.get("steuernummer")) if lab.get("steuernummer") else ""}</div>'
+            f'<div>{_e(lab.get("bank"))}<br>IBAN: {_e(lab.get("iban"))}<br>BIC: {_e(lab.get("bic"))}</div></div></div>')
+    return (f"<!doctype html><html lang=de><head><meta charset=utf-8><title>{_e(m['bezeichnung'])} "
+            f"{_e(r['nummer'])}</title><style>{STIL}</style></head><body>"
+            f"<button class=knopf onclick=print()>Drucken / PDF</button>{teil}</body></html>")

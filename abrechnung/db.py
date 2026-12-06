@@ -119,6 +119,69 @@ CREATE TABLE IF NOT EXISTS nummernkreis (
     letzte INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS zahlungen (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rechnung_id INTEGER NOT NULL REFERENCES rechnungen(id),
+    datum TEXT NOT NULL,
+    betrag TEXT NOT NULL,
+    art TEXT NOT NULL DEFAULT 'Überweisung',
+    bemerkung TEXT NOT NULL DEFAULT '',
+    erfasst_am TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    storniert INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS mahnungen (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rechnung_id INTEGER NOT NULL REFERENCES rechnungen(id),
+    stufe INTEGER NOT NULL,
+    datum TEXT NOT NULL,
+    frist TEXT NOT NULL,
+    offen TEXT NOT NULL,
+    gebuehr TEXT NOT NULL DEFAULT '0.00',
+    pauschale TEXT NOT NULL DEFAULT '0.00',
+    zinsen TEXT NOT NULL DEFAULT '0.00',
+    zinssatz TEXT NOT NULL DEFAULT '',
+    fruehere_kosten TEXT NOT NULL DEFAULT '0.00',
+    erstellt_am TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS versand (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rechnung_id INTEGER NOT NULL REFERENCES rechnungen(id),
+    art TEXT NOT NULL DEFAULT 'rechnung',
+    empfaenger TEXT NOT NULL,
+    zeit TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    ergebnis TEXT NOT NULL DEFAULT ''
+);
+
+-- Zahlungen und Mahnungen werden nie gelöscht oder geändert; eine falsch
+-- erfasste Zahlung wird als storniert markiert (nur 0 -> 1 erlaubt).
+CREATE TRIGGER IF NOT EXISTS zahlung_unveraenderlich
+BEFORE UPDATE ON zahlungen
+WHEN NOT (OLD.storniert = 0 AND NEW.storniert = 1 AND NEW.betrag = OLD.betrag
+          AND NEW.datum = OLD.datum AND NEW.rechnung_id = OLD.rechnung_id)
+BEGIN
+    SELECT RAISE(ABORT, 'Zahlungen sind unveränderlich – bitte stornieren und neu erfassen.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS zahlung_nicht_loeschbar
+BEFORE DELETE ON zahlungen
+BEGIN
+    SELECT RAISE(ABORT, 'Zahlungen dürfen nicht gelöscht werden.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mahnung_unveraenderlich
+BEFORE UPDATE ON mahnungen
+BEGIN
+    SELECT RAISE(ABORT, 'Mahnungen sind unveränderlich.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mahnung_nicht_loeschbar
+BEFORE DELETE ON mahnungen
+BEGIN
+    SELECT RAISE(ABORT, 'Mahnungen dürfen nicht gelöscht werden.');
+END;
+
 CREATE TABLE IF NOT EXISTS protokoll (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     zeit TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
@@ -217,11 +280,31 @@ def verbindung() -> sqlite3.Connection:
             _conn = sqlite3.connect(pfad, check_same_thread=False, isolation_level=None)
             _conn.row_factory = sqlite3.Row
             _conn.executescript(SCHEMA)
+            _migrieren(_conn)
             _conn_pfad = pfad
             from .katalog import beispielkatalog_einspielen
 
             beispielkatalog_einspielen(_conn)
         return _conn
+
+
+# Spalten, die nach der ersten Version hinzugekommen sind (bestehende Datenbanken
+# werden beim Start ergänzt).
+NACHTRAEGLICHE_SPALTEN = {
+    "labor": {
+        "mahnfrist_tage": "INTEGER NOT NULL DEFAULT 10",
+        "mahngebuehr": "TEXT NOT NULL DEFAULT '0.00'",
+        "basiszinssatz": "TEXT NOT NULL DEFAULT ''",
+    },
+}
+
+
+def _migrieren(conn: sqlite3.Connection) -> None:
+    for tabelle, spalten in NACHTRAEGLICHE_SPALTEN.items():
+        vorhanden = {z[1] for z in conn.execute(f"PRAGMA table_info({tabelle})")}
+        for name, typ in spalten.items():
+            if name not in vorhanden:
+                conn.execute(f"ALTER TABLE {tabelle} ADD COLUMN {name} {typ}")
 
 
 @contextmanager

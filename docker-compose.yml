@@ -1,0 +1,28 @@
+# To Smile – Abrechnung auf der Synology (Container Manager → Projekt)
+# Daten:    ./data    (Datenbank, NIEMALS löschen)
+# Backups:  ./backup  (tägliche Sicherung, per Hyper Backup zusätzlich außer Haus sichern)
+services:
+  app:
+    build: .
+    image: to-smile-abrechnung:latest
+    container_name: to-smile-app
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data
+
+  backup:
+    image: to-smile-abrechnung:latest
+    container_name: to-smile-backup
+    restart: unless-stopped
+    depends_on:
+      - app
+    env_file: .env
+    command: ["python", "-m", "abrechnung.backup", "--ziel", "/backup", "--taeglich", "02:30"]
+    healthcheck:
+      test: ["NONE"]
+    volumes:
+      - ./data:/data:ro
+      - ./backup:/backup

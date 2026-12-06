@@ -1,0 +1,9 @@
+.git
+data
+backup
+.env
+__pycache__
+*.pyc
+tests
+*.zip
+*.patch

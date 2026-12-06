@@ -14,7 +14,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from . import druck, laborxml, rechnung, xrechnung
+from . import druck, laborxml, mail, rechnung, xrechnung, zahlungen
 from .db import protokollieren, speicher_dauerhaft, transaktion, verbindung
 from .katalog import csv_importieren
 
@@ -36,7 +36,7 @@ router = APIRouter(dependencies=[Depends(zugang)])
 
 LABOR_FELDER = ["name", "inhaber", "strasse", "plz", "ort", "land", "telefon", "email", "steuernummer",
                 "ustid", "handelsregister", "iban", "bic", "bank", "zahlungsziel_tage", "herstellungsort",
-                "herstellungsland", "prrc", "rechnungspraefix"]
+                "herstellungsland", "prrc", "rechnungspraefix", "mahnfrist_tage", "mahngebuehr", "basiszinssatz"]
 PRAXIS_FELDER = ["name", "zahnarzt", "strasse", "plz", "ort", "land", "email", "ustid", "kundennummer"]
 
 
@@ -112,7 +112,7 @@ def oberflaeche():
 @router.get("/api/abrechnung/status")
 def status():
     return {"speicher_dauerhaft": speicher_dauerhaft(), "kette": rechnung.kette_pruefen(),
-            "passwortschutz": bool(os.getenv("ABRECHNUNG_PASSWORT"))}
+            "passwortschutz": bool(os.getenv("ABRECHNUNG_PASSWORT")), "mail_bereit": mail.bereit()}
 
 
 # ------------------------------------------------------------------ Labor
@@ -130,6 +130,20 @@ def labor_speichern(daten: dict = Body(...)):
             werte["zahlungsziel_tage"] = max(0, int(werte["zahlungsziel_tage"]))
         except (TypeError, ValueError):
             raise HTTPException(400, "Zahlungsziel muss eine Zahl sein.")
+    if "mahnfrist_tage" in werte:
+        try:
+            werte["mahnfrist_tage"] = max(1, int(werte["mahnfrist_tage"]))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Mahnfrist muss eine Zahl sein.")
+    for feld, name in (("mahngebuehr", "Mahngebühr"), ("basiszinssatz", "Basiszinssatz")):
+        if feld in werte and str(werte[feld]).strip():
+            try:
+                wert = rechnung.dez(werte[feld])
+            except Exception:
+                raise HTTPException(400, f"{name} ist keine Zahl.")
+            if feld == "mahngebuehr" and wert < 0:
+                raise HTTPException(400, "Mahngebühr darf nicht negativ sein.")
+            werte[feld] = str(rechnung.runden(wert)) if feld == "mahngebuehr" else str(wert)
     werte = {k: (v.strip() if isinstance(v, str) else v) for k, v in werte.items()}
     if werte.get("iban") and not rechnung.iban_gueltig(werte["iban"]):
         raise HTTPException(400, "Die IBAN ist ungültig (Prüfziffer).")
@@ -365,3 +379,130 @@ def export_csv(jahr: Optional[int] = None):
 def protokoll(limit: int = 200):
     return [dict(z) for z in verbindung().execute(
         "SELECT * FROM protokoll ORDER BY id DESC LIMIT ?", (min(limit, 2000),))]
+
+
+# ------------------------------------------------------------------ Zahlungen & Mahnungen
+
+def _fach(fn, *args, **kw):
+    try:
+        return fn(*args, **kw)
+    except rechnung.Fehler as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/api/abrechnung/offene-posten")
+def offene_posten(alle: bool = False):
+    return zahlungen.offene_posten(alle=alle)
+
+
+@router.get("/api/abrechnung/rechnungen/{rid}/konto")
+def konto(rid: int):
+    r = _fach(rechnung.rechnung_laden, rid)
+    if r["status"] == "entwurf":
+        return {"posten": None, "zahlungen": [], "mahnungen": [], "versand": []}
+    import datetime as dt
+    return {
+        "posten": zahlungen.posten(verbindung(), r, dt.date.today()),
+        "zahlungen": zahlungen.zahlungen_der_rechnung(rid),
+        "mahnungen": zahlungen.mahnungen_der_rechnung(rid),
+        "versand": [dict(z) for z in verbindung().execute(
+            "SELECT * FROM versand WHERE rechnung_id = ? ORDER BY id DESC", (rid,))],
+    }
+
+
+class Zahlung(BaseModel):
+    datum: str
+    betrag: str
+    art: str = "Überweisung"
+    bemerkung: str = ""
+
+
+@router.post("/api/abrechnung/rechnungen/{rid}/zahlungen")
+def zahlung_erfassen(rid: int, z: Zahlung):
+    return _fach(zahlungen.zahlung_erfassen, rid, z.datum, z.betrag, z.art, z.bemerkung)
+
+
+@router.post("/api/abrechnung/zahlungen/{zid}/storno")
+def zahlung_stornieren(zid: int):
+    _fach(zahlungen.zahlung_stornieren, zid)
+    return {"ok": True}
+
+
+class MahnOptionen(BaseModel):
+    pauschale: bool = False
+    zinsen: bool = False
+
+
+@router.post("/api/abrechnung/rechnungen/{rid}/mahnung/vorschau")
+def mahnung_vorschau(rid: int, o: MahnOptionen):
+    return _fach(zahlungen.mahnung_vorschau, rid, pauschale=o.pauschale, zinsen=o.zinsen)
+
+
+@router.post("/api/abrechnung/rechnungen/{rid}/mahnung")
+def mahnung_erstellen(rid: int, o: MahnOptionen):
+    return _fach(zahlungen.mahnung_erstellen, rid, pauschale=o.pauschale, zinsen=o.zinsen)
+
+
+@router.get("/api/abrechnung/mahnungen/{mid}/druck", response_class=HTMLResponse)
+def mahnung_druck(mid: int):
+    m = _fach(zahlungen.mahnung_laden, mid)
+    return HTMLResponse(druck.mahnung_html(m, rechnung.rechnung_laden(m["rechnung_id"])))
+
+
+# ------------------------------------------------------------------ E-Mail-Versand
+
+class Versand(BaseModel):
+    empfaenger: str = ""
+
+
+def _versenden(rid: int, art: str, empfaenger: str, betreff: str, html: str, anhaenge) -> dict:
+    if not rechnung.EMAIL_RE.match(empfaenger):
+        raise HTTPException(400, "Bitte eine gültige Empfänger-Adresse angeben.")
+    try:
+        mail_id = mail.senden(empfaenger, betreff, html, anhaenge,
+                              antwort_an=rechnung.labor_laden().get("email", ""))
+    except mail.VersandFehler as exc:
+        with transaktion() as conn:
+            conn.execute("INSERT INTO versand (rechnung_id, art, empfaenger, ergebnis) VALUES (?,?,?,?)",
+                         (rid, art, empfaenger, f"Fehler: {exc}"[:500]))
+        raise HTTPException(502, str(exc))
+    with transaktion() as conn:
+        conn.execute("INSERT INTO versand (rechnung_id, art, empfaenger, ergebnis) VALUES (?,?,?,?)",
+                     (rid, art, empfaenger, f"gesendet ({mail_id})"))
+        protokollieren(conn, f"{art}_versendet", f"rechnung:{rid}", empfaenger)
+    return {"ok": True, "id": mail_id, "empfaenger": empfaenger}
+
+
+def _anschreiben(r: dict, text: str) -> str:
+    from html import escape
+    lab = r["labor"]
+    return (f"<p>Sehr geehrte Damen und Herren,</p><p>{text}</p>"
+            f"<p>Mit freundlichen Grüßen<br>{escape(lab.get('inhaber', ''))}<br>{escape(lab.get('name', ''))}<br>"
+            f"Tel. {escape(lab.get('telefon', ''))}</p>")
+
+
+@router.post("/api/abrechnung/rechnungen/{rid}/senden")
+def rechnung_senden(rid: int, v: Versand):
+    r = _festgeschrieben(rid)
+    empfaenger = (v.empfaenger or (r["praxis"] or {}).get("email", "")).strip()
+    art = "Stornorechnung" if r["typ"] == "384" else "Rechnung"
+    # Patientendaten stehen nur in den Anhängen, nicht im Mailtext.
+    text = (f"anbei erhalten Sie unsere {art} {r['nummer']} vom {r['rechnungsdatum']} über "
+            f"{r['brutto'].replace('.', ',')} € als E-Rechnung (XRechnung, XML) sowie als Ansichtsdokument (HTML).")
+    anhaenge = [(f"XRechnung_{r['nummer']}.xml", xrechnung.erzeuge(r)),
+                (f"{art}_{r['nummer']}.html", druck.dokument(r).encode("utf-8"))]
+    return _versenden(rid, "rechnung", empfaenger, f"{art} {r['nummer']} – {r['labor']['name']}",
+                      _anschreiben(r, text), anhaenge)
+
+
+@router.post("/api/abrechnung/mahnungen/{mid}/senden")
+def mahnung_senden(mid: int, v: Versand):
+    m = _fach(zahlungen.mahnung_laden, mid)
+    r = rechnung.rechnung_laden(m["rechnung_id"])
+    empfaenger = (v.empfaenger or (r["praxis"] or {}).get("email", "")).strip()
+    text = (f"anbei erhalten Sie unsere {m['bezeichnung']} zu Rechnung {r['nummer']}. "
+            f"Offener Gesamtbetrag: {m['gesamt'].replace('.', ',')} €, zahlbar bis {m['frist']}.")
+    anhaenge = [(f"{m['bezeichnung'].replace(' ', '_')}_{r['nummer']}.html",
+                 druck.mahnung_html(m, r).encode("utf-8"))]
+    return _versenden(r["id"], "mahnung", empfaenger, f"{m['bezeichnung']} zu Rechnung {r['nummer']}",
+                      _anschreiben(r, text), anhaenge)

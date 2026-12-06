@@ -20,6 +20,14 @@ Aufruf: **`/abrechnung`** (Link auch oben in der Auftrags-App).
 | GoBD | CSV-Export des Rechnungsausgangs (Datenzugriff Betriebsprüfung), unveränderliches Änderungsprotokoll |
 | USt | 7 % für zahntechnische Leistungen (§ 12 Abs. 2 Nr. 6 UStG), 19 % / 0 % wählbar, USt je Steuersatz auf die Summe |
 
+| Offene Posten | Zahlungseingänge (auch Teilzahlungen), Übersicht offen/überfällig, Zahlungen nur stornierbar, nicht löschbar |
+| Mahnwesen | Zahlungserinnerung, 1. Mahnung, 2. und letzte Mahnung; Mahngebühr, Verzugspauschale 40 € (§ 288 Abs. 5 BGB, einmalig), Verzugszinsen 9 %-Punkte über Basiszinssatz (§ 288 Abs. 2 BGB) |
+| E-Mail-Versand | Rechnung (XRechnung-XML + Ansicht) und Mahnungen per Resend; Patientendaten nur im Anhang, nicht im Mailtext; Versandprotokoll |
+| Auftrag → Rechnung | Knopf „€ Rechnung“ in der Auftrags-App legt einen vorbefüllten Entwurf an |
+| Datensicherung | tägliche, geprüfte Sicherung (`python -m abrechnung.backup`), im Docker-Paket automatisch |
+
+**Installation auf der Synology:** siehe [SYNOLOGY.md](SYNOLOGY.md) (Docker-Paket mit automatischem Backup).
+
 ## Starten
 
 ```bash
