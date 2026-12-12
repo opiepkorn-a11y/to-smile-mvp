@@ -8,21 +8,32 @@ Mac mini im Labor läuft – auch nach Neustart oder Stromausfall.
 
 ---
 
-## ⚠️ Vorab: Wo liegen die Auftragsdaten?
+## Wo liegen die Auftragsdaten?
 
-In der aktuellen Version speichert die App die Aufträge **im Browser des
-jeweiligen Geräts** (localStorage) – **nicht** auf dem Mac mini.
+Alle Aufträge werden **zentral auf dem Mac mini** gespeichert, in einer
+SQLite-Datenbank:
 
-Das bedeutet:
-- Jedes Gerät (Labor-PC, iPad, Handy) hat **seine eigene Auftragsliste**.
-- Ein Backup des Mac mini sichert diese Aufträge **nicht**.
-- Wird der Browserverlauf/Websitedaten gelöscht, sind die Aufträge weg.
+```
+~/to-smile-mvp/daten/auftraege.db
+```
 
-Bis die Daten zentral auf dem Server gespeichert werden, bitte regelmäßig
-in der App **„CSV Export“** nutzen und die Datei sichern.
+- Alle Geräte (Labor-PC, iPad, Handy) sehen **dieselbe Auftragsliste**.
+  Die Anzeige aktualisiert sich alle 30 Sekunden und beim Zurückwechseln in die App.
+- Die App legt **jeden Tag automatisch eine Sicherung** an:
+  `~/to-smile-mvp/daten/sicherungen/auftraege-JJJJ-MM-TT.db`. Die letzten 30 Tage bleiben erhalten.
+- Ein anderer Speicherort lässt sich in der `.env` mit `DATA_DIR=…` festlegen.
 
-Der Mac mini stellt derzeit die App-Oberfläche bereit und verschickt die
-Hinweis-Mails (der Resend-Schlüssel bleibt sicher auf dem Server).
+**Umstieg von der alten Version:** Früher lagen die Aufträge im Browser des
+jeweiligen Geräts. Beim **ersten Öffnen** der neuen Version übernimmt jedes
+Gerät seine alten Aufträge automatisch auf den Mac mini. Es erscheint die
+Meldung „… Aufträge von diesem Gerät übernommen“. Deshalb nach dem Umstieg
+**jedes bisher genutzte Gerät einmal** mit der neuen Adresse öffnen.
+Aufträge, die schon vorhanden sind, werden dabei nicht überschrieben.
+
+> Die alten Browserdaten hängen an der Adresse. Lief die App bisher z. B. unter
+> einer Vercel-Adresse, müsst ihr sie dort vorher per **„CSV Export“** sichern
+> oder auf die neue Version dort umstellen. Unter einer anderen Adresse sieht die
+> App die alten Daten nicht.
 
 ---
 
@@ -185,8 +196,17 @@ git pull
 - **Time Machine** auf eine externe Festplatte einrichten
   (Systemeinstellungen → Allgemein → Time Machine).
 - Die `.env` (API-Schlüssel) zusätzlich sicher aufbewahren, z. B. im Passwort-Manager.
-- Aufträge: siehe Hinweis oben – **regelmäßig CSV exportieren**, solange
-  die Daten im Browser liegen.
+- Aufträge: Time Machine sichert automatisch auch `~/to-smile-mvp/daten/`,
+  inklusive der täglichen Sicherungen.
+
+**Sicherung zurückspielen** (z. B. nach versehentlichem Löschen):
+```bash
+launchctl bootout gui/$(id -u)/de.tosmile.auftragsapp
+cd ~/to-smile-mvp/daten
+mv auftraege.db auftraege-defekt.db; rm -f auftraege.db-wal auftraege.db-shm
+cp sicherungen/auftraege-2026-12-11.db auftraege.db   # gewünschtes Datum
+cd ~/to-smile-mvp && ./macos/install.sh
+```
 
 ---
 
@@ -199,6 +219,7 @@ git pull
 | App von anderen Geräten nicht erreichbar | In `.env` muss `HOST=0.0.0.0` stehen; macOS-Firewall: Python erlauben; Gerät im selben Netz? |
 | „Adresse bereits in Verwendung“ im Fehlerprotokoll | Anderen Port in `.env` setzen (z. B. `PORT=8080`) und neu starten |
 | „○ Hinweis-Mail nicht verbunden“ | `RESEND_API_KEY` in `.env` prüfen, App neu starten |
+| „⚠ Datenbank nicht erreichbar“ | Fehlerprotokoll ansehen; ist der Ordner `daten` beschreibbar / die Platte voll? |
 | App startet nach Stromausfall nicht | Ist der Benutzer angemeldet? (siehe 1.3) |
 
 ---

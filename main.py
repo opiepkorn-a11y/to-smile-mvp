@@ -1,48 +1,265 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field, ValidationError
+from contextlib import closing
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, List
+import html
 import json
 import os
+import sqlite3
+import threading
+import time
 import urllib.request
 import urllib.error
 
 app = FastAPI(title="To Smile AuftragsApp")
-# Deployment-Version: 2026-08-18 15:16 – Auftragsoberfläche
+# Deployment-Version: 2026-12-12 – Aufträge zentral in SQLite
 
 
-class HinweisMail(BaseModel):
-    empfaenger: str
-    auftrag: str
-    praxis: str
-    faellig: str
-    arbeit: str
+# ---------------------------------------------------------------------------
+# Datenbank
+# ---------------------------------------------------------------------------
+
+def _datenordner() -> Path:
+    if os.getenv("DATA_DIR"):
+        return Path(os.getenv("DATA_DIR")).expanduser()
+    if os.getenv("VERCEL"):
+        # Vercel hat kein dauerhaftes Dateisystem – Daten gehen dort verloren.
+        return Path("/tmp/to-smile")
+    return Path(__file__).resolve().parent / "daten"
 
 
-@app.get("/api/status")
-def status():
-    return {
-        "status": "To Smile AuftragsApp läuft",
-        "mail_aktiv": bool(os.getenv("RESEND_API_KEY")),
-        "absender_gesetzt": bool(os.getenv("HINWEIS_ABSENDER")),
-    }
+DATEN_DIR = _datenordner()
+DB_PFAD = DATEN_DIR / "auftraege.db"
+SICHERUNG_DIR = DATEN_DIR / "sicherungen"
+SICHERUNGEN_BEHALTEN = 30
+
+# JSON-Feld (Oberfläche) -> Spalte (Datenbank)
+SPALTEN = {
+    "id": "id",
+    "number": "nummer",
+    "practice": "praxis",
+    "patient": "patient",
+    "work": "arbeit",
+    "received": "eingang",
+    "due": "faellig",
+    "email": "email",
+    "notes": "notizen",
+    "done": "erledigt",
+    "mailSentDate": "mail_gesendet_am",
+    "created": "angelegt",
+}
 
 
-@app.post("/api/hinweis-mail")
-def hinweis_mail(mail: HinweisMail):
+def db() -> sqlite3.Connection:
+    DATEN_DIR.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(DB_PFAD, timeout=15)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def db_einrichten() -> None:
+    with closing(db()) as con, con:
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS auftraege (
+                id               TEXT PRIMARY KEY,
+                nummer           TEXT NOT NULL,
+                praxis           TEXT NOT NULL,
+                patient          TEXT NOT NULL,
+                arbeit           TEXT NOT NULL,
+                eingang          TEXT NOT NULL DEFAULT '',
+                faellig          TEXT NOT NULL,
+                email            TEXT NOT NULL DEFAULT '',
+                notizen          TEXT NOT NULL DEFAULT '',
+                erledigt         INTEGER NOT NULL DEFAULT 0,
+                mail_gesendet_am TEXT NOT NULL DEFAULT '',
+                angelegt         TEXT NOT NULL DEFAULT '',
+                geaendert        TEXT NOT NULL DEFAULT ''
+            )"""
+        )
+
+
+def heute() -> str:
+    return date.today().isoformat()
+
+
+def jetzt() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def zeile_zu_json(z: sqlite3.Row) -> dict:
+    d = {feld: z[spalte] for feld, spalte in SPALTEN.items()}
+    d["done"] = bool(d["done"])
+    return d
+
+
+def auftrag_laden(con: sqlite3.Connection, auftrag_id: str) -> sqlite3.Row:
+    z = con.execute("SELECT * FROM auftraege WHERE id = ?", (auftrag_id,)).fetchone()
+    if z is None:
+        raise HTTPException(404, "Auftrag nicht gefunden.")
+    return z
+
+
+# ---------------------------------------------------------------------------
+# Tägliche Sicherung (konsistente Kopie, auch während die App läuft)
+# ---------------------------------------------------------------------------
+
+def sicherung_erstellen() -> None:
+    SICHERUNG_DIR.mkdir(parents=True, exist_ok=True)
+    ziel = SICHERUNG_DIR / f"auftraege-{heute()}.db"
+    if ziel.exists():
+        return
+    tmp = ziel.with_suffix(".tmp")
+    with closing(db()) as quelle, closing(sqlite3.connect(tmp)) as kopie:
+        quelle.backup(kopie)
+    tmp.replace(ziel)
+    alte = sorted(SICHERUNG_DIR.glob("auftraege-*.db"))[:-SICHERUNGEN_BEHALTEN]
+    for datei in alte:
+        datei.unlink(missing_ok=True)
+
+
+def _sicherungs_schleife() -> None:
+    while True:
+        try:
+            sicherung_erstellen()
+        except Exception as exc:  # Sicherung darf die App nie stoppen
+            print(f"Sicherung fehlgeschlagen: {exc}", flush=True)
+        time.sleep(3600)
+
+
+@app.on_event("startup")
+def beim_start() -> None:
+    db_einrichten()
+    if not os.getenv("VERCEL"):
+        threading.Thread(target=_sicherungs_schleife, daemon=True).start()
+
+
+# ---------------------------------------------------------------------------
+# Aufträge
+# ---------------------------------------------------------------------------
+
+DATUM = r"^(\d{4}-\d{2}-\d{2})?$"
+
+
+class Auftrag(BaseModel):
+    id: str = Field(pattern=r"^[A-Za-z0-9-]{8,64}$")
+    number: str = Field(min_length=1, max_length=100)
+    practice: str = Field(min_length=1, max_length=200)
+    patient: str = Field(min_length=1, max_length=100)
+    work: str = Field(min_length=1, max_length=200)
+    received: str = Field("", pattern=DATUM)
+    due: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    email: str = Field("", max_length=254)
+    notes: str = Field("", max_length=5000)
+    done: bool = False
+    mailSentDate: str = Field("", pattern=DATUM)
+    created: str = Field("", max_length=40)
+
+
+@app.get("/api/auftraege")
+def auftraege_liste():
+    with closing(db()) as con:
+        zeilen = con.execute("SELECT * FROM auftraege ORDER BY erledigt, faellig").fetchall()
+    return [zeile_zu_json(z) for z in zeilen]
+
+
+@app.put("/api/auftraege/{auftrag_id}")
+def auftrag_speichern(auftrag_id: str, a: Auftrag):
+    """Legt einen Auftrag an oder aktualisiert ihn.
+
+    'angelegt' und 'mail_gesendet_am' verwaltet der Server; sie werden bei
+    einer Bearbeitung nicht vom Gerät überschrieben.
+    """
+    if a.id != auftrag_id:
+        raise HTTPException(400, "Auftrags-ID passt nicht.")
+    with closing(db()) as con, con:
+        con.execute(
+            """INSERT INTO auftraege (id, nummer, praxis, patient, arbeit, eingang, faellig,
+                                      email, notizen, erledigt, angelegt, geaendert)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET
+                   nummer=excluded.nummer, praxis=excluded.praxis, patient=excluded.patient,
+                   arbeit=excluded.arbeit, eingang=excluded.eingang, faellig=excluded.faellig,
+                   email=excluded.email, notizen=excluded.notizen, erledigt=excluded.erledigt,
+                   geaendert=excluded.geaendert""",
+            (a.id, a.number, a.practice, a.patient, a.work, a.received, a.due,
+             a.email, a.notes, int(a.done), a.created or jetzt(), jetzt()),
+        )
+        return zeile_zu_json(auftrag_laden(con, a.id))
+
+
+@app.delete("/api/auftraege/{auftrag_id}")
+def auftrag_loeschen(auftrag_id: str):
+    with closing(db()) as con, con:
+        n = con.execute("DELETE FROM auftraege WHERE id = ?", (auftrag_id,)).rowcount
+    return {"geloescht": n}
+
+
+@app.post("/api/auftraege/import")
+def auftraege_importieren(eintraege: List[Any]):
+    """Übernimmt Aufträge, die bisher nur im Browser eines Geräts lagen.
+
+    Bereits vorhandene IDs werden nicht überschrieben, damit ein zweites Gerät
+    mit altem Stand nichts kaputt macht.
+    """
+    if len(eintraege) > 10000:
+        raise HTTPException(413, "Zu viele Einträge.")
+    neu = vorhanden = fehlerhaft = 0
+    with closing(db()) as con, con:
+        for roh in eintraege:
+            try:
+                if isinstance(roh, dict):
+                    roh = {k: ("" if v is None and k != "done" else v) for k, v in roh.items()}
+                a = Auftrag.model_validate(roh)
+            except ValidationError:
+                fehlerhaft += 1
+                continue
+            cur = con.execute(
+                """INSERT OR IGNORE INTO auftraege (id, nummer, praxis, patient, arbeit, eingang,
+                       faellig, email, notizen, erledigt, mail_gesendet_am, angelegt, geaendert)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (a.id, a.number, a.practice, a.patient, a.work, a.received, a.due, a.email,
+                 a.notes, int(a.done), a.mailSentDate, a.created or jetzt(), jetzt()),
+            )
+            if cur.rowcount:
+                neu += 1
+            else:
+                vorhanden += 1
+    return {"neu": neu, "vorhanden": vorhanden, "fehlerhaft": fehlerhaft}
+
+
+# ---------------------------------------------------------------------------
+# Hinweis-Mails
+# ---------------------------------------------------------------------------
+
+mail_lock = threading.Lock()
+
+
+def datum_de(iso: str) -> str:
+    try:
+        return date.fromisoformat(iso).strftime("%d.%m.%Y")
+    except ValueError:
+        return iso
+
+
+def mail_senden(empfaenger: str, auftrag: str, praxis: str, faellig: str, arbeit: str) -> dict:
     api_key = os.getenv("RESEND_API_KEY")
     absender = os.getenv("HINWEIS_ABSENDER", "To Smile <onboarding@resend.dev>")
     if not api_key:
         raise HTTPException(503, "Mailversand ist noch nicht freigeschaltet.")
+    e = html.escape
     payload = {
         "from": absender,
-        "to": [str(mail.empfaenger)],
-        "subject": f"Hinweis: Auftrag {mail.auftrag} ist fällig",
+        "to": [str(empfaenger)],
+        "subject": f"Hinweis: Auftrag {auftrag} ist fällig",
         "html": (
             "<h2>To Smile – Auftragshinweis</h2>"
-            f"<p>Der Auftrag <strong>{mail.auftrag}</strong> für {mail.praxis} "
-            f"ist am <strong>{mail.faellig}</strong> fällig.</p>"
-            f"<p>Arbeit: {mail.arbeit}</p>"
+            f"<p>Der Auftrag <strong>{e(auftrag)}</strong> für {e(praxis)} "
+            f"ist am <strong>{e(faellig)}</strong> fällig.</p>"
+            f"<p>Arbeit: {e(arbeit)}</p>"
         ),
     }
     req = urllib.request.Request(
@@ -64,6 +281,78 @@ def hinweis_mail(mail: HinweisMail):
         raise HTTPException(502, f"Mail konnte nicht gesendet werden: {detail}")
     except Exception as exc:
         raise HTTPException(502, f"Mail konnte nicht gesendet werden: {exc}")
+
+
+def hinweis_fuer_zeile(con: sqlite3.Connection, z: sqlite3.Row) -> None:
+    mail_senden(z["email"], z["nummer"], z["praxis"], datum_de(z["faellig"]), z["arbeit"])
+    con.execute("UPDATE auftraege SET mail_gesendet_am = ? WHERE id = ?", (heute(), z["id"]))
+    con.commit()
+
+
+@app.post("/api/auftraege/{auftrag_id}/hinweis")
+def auftrag_hinweis(auftrag_id: str):
+    with mail_lock, closing(db()) as con:
+        z = auftrag_laden(con, auftrag_id)
+        if not z["email"]:
+            raise HTTPException(400, "Für diesen Auftrag ist keine E-Mail-Adresse hinterlegt.")
+        hinweis_fuer_zeile(con, z)
+        return zeile_zu_json(auftrag_laden(con, auftrag_id))
+
+
+@app.post("/api/hinweise/senden")
+def faellige_hinweise_senden(alle: bool = False):
+    """Sendet Hinweise für alle fälligen, offenen Aufträge.
+
+    alle=False: nur Aufträge, die heute noch keinen Hinweis bekommen haben
+    (automatischer Lauf – mehrere Geräte lösen so keine doppelten Mails aus).
+    """
+    if not os.getenv("RESEND_API_KEY"):
+        raise HTTPException(503, "Mailversand ist noch nicht freigeschaltet.")
+    gesendet, fehler = 0, []
+    with mail_lock, closing(db()) as con:
+        sql = "SELECT * FROM auftraege WHERE erledigt = 0 AND email <> '' AND faellig <= ?"
+        if not alle:
+            sql += " AND mail_gesendet_am <> ?"
+        zeilen = con.execute(sql, (heute(),) if alle else (heute(), heute())).fetchall()
+        for z in zeilen:
+            try:
+                hinweis_fuer_zeile(con, z)
+                gesendet += 1
+            except HTTPException as exc:
+                fehler.append({"auftrag": z["nummer"], "meldung": exc.detail})
+    return {"faellig": len(zeilen), "gesendet": gesendet, "fehler": fehler}
+
+
+class HinweisMail(BaseModel):
+    empfaenger: str
+    auftrag: str
+    praxis: str
+    faellig: str
+    arbeit: str
+
+
+@app.post("/api/hinweis-mail")
+def hinweis_mail(mail: HinweisMail):
+    """Älterer Einzelversand ohne Auftragsbezug (für Kompatibilität)."""
+    return mail_senden(mail.empfaenger, mail.auftrag, mail.praxis, mail.faellig, mail.arbeit)
+
+
+@app.get("/api/status")
+def status():
+    try:
+        with closing(db()) as con:
+            anzahl = con.execute("SELECT COUNT(*) FROM auftraege").fetchone()[0]
+        db_ok = True
+    except Exception:
+        anzahl, db_ok = None, False
+    return {
+        "status": "To Smile AuftragsApp läuft",
+        "mail_aktiv": bool(os.getenv("RESEND_API_KEY")),
+        "absender_gesetzt": bool(os.getenv("HINWEIS_ABSENDER")),
+        "datenbank_ok": db_ok,
+        "auftraege": anzahl,
+        "dauerhaft_gespeichert": not bool(os.getenv("VERCEL")) or bool(os.getenv("DATA_DIR")),
+    }
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -96,22 +385,29 @@ dialog{border:0;border-radius:18px;padding:0;width:min(92vw,620px);box-shadow:0 
 <div><label>Eingang</label><input id="received" type="date"></div><div><label>Fällig am *</label><input id="due" type="date" required></div><div class="wide"><label>Hinweis-Mail an</label><input id="email" type="email" placeholder="labor@to-smile.de"></div><div class="wide"><label>Notizen</label><textarea id="notes" rows="3" placeholder="Farbe, Zahnnummer, Material …"></textarea></div>
 </div><div class="formactions"><button type="button" onclick="formDialog.close()">Abbrechen</button><button class="primary" type="submit">Auftrag speichern</button></div></form></dialog><div id="toast" class="toast"></div>
 <script>
-const KEY='tosmile_orders_v2'; let orders=JSON.parse(localStorage.getItem(KEY)||'[]');
-const $=id=>document.getElementById(id); const today=()=>new Date().toISOString().slice(0,10); const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function save(){localStorage.setItem(KEY,JSON.stringify(orders));render()}
+const ALT_KEY='tosmile_orders_v2', MIGRIERT_KEY='tosmile_orders_v2_zentral'; let orders=[], loaded=false;
+const $=id=>document.getElementById(id); const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const isoLocal=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); const today=()=>isoLocal(new Date());
+const newId=()=>(window.crypto&&crypto.randomUUID)?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)+Math.random().toString(36).slice(2,8);
+async function api(method,url,body){let r=await fetch(url,{method,headers:body!==undefined?{'Content-Type':'application/json'}:{},body:body!==undefined?JSON.stringify(body):undefined});let d=null;try{d=await r.json()}catch(e){}if(!r.ok){let m=d&&d.detail;if(Array.isArray(m))m='Bitte Eingaben prüfen: '+m.map(x=>x.loc[x.loc.length-1]).join(', ');throw Error(m||('Serverfehler '+r.status))}return d}
 function state(o){if(o.done)return'done';if(o.due<today())return'late';if(o.due===today())return'due';return'open'}
 function label(o){let s=state(o);return s==='done'?'Erledigt':s==='late'?'Überfällig':s==='due'?'Heute fällig':'Offen'}
-function render(){let q=$('search').value.toLowerCase();let shown=orders.filter(o=>JSON.stringify(o).toLowerCase().includes(q)).sort((a,b)=>(a.done-b.done)||a.due.localeCompare(b.due));$('openCount').textContent=orders.filter(o=>!o.done).length;$('dueCount').textContent=orders.filter(o=>state(o)==='due').length;$('lateCount').textContent=orders.filter(o=>state(o)==='late').length;
-$('list').innerHTML=shown.length?shown.map(o=>`<article class="card ${state(o)}"><div class="row"><div class="order">${esc(o.number)}</div><span class="pill ${state(o)}">${label(o)}</span></div><div class="practice">${esc(o.practice)} · ${esc(o.patient)}</div><div class="meta">${esc(o.work)}<br>Fällig: ${new Date(o.due+'T12:00:00').toLocaleDateString('de-DE')}${o.notes?'<br>'+esc(o.notes):''}</div><div class="actions"><button onclick="toggleDone('${o.id}')">${o.done?'Wieder öffnen':'✓ Erledigt'}</button><button onclick="editOrder('${o.id}')">Bearbeiten</button>${o.email?`<button class="mail" onclick="sendMail('${o.id}',true)">✉ Hinweis</button>`:''}<button class="danger" onclick="removeOrder('${o.id}')">Löschen</button></div></article>`).join(''):`<div class="empty"><b>Noch keine Aufträge</b>Tippe oben auf ＋ und lege den ersten Auftrag an.</div>`}
-function openForm(){orderForm.reset();$('editId').value='';$('formTitle').textContent='Neuen Auftrag anlegen';$('received').value=today();let d=new Date();d.setDate(d.getDate()+7);$('due').value=d.toISOString().slice(0,10);formDialog.showModal()}
+function render(){if(!loaded){$('list').innerHTML='<div class="empty"><b>Aufträge werden geladen …</b></div>';return}let q=$('search').value.toLowerCase();let shown=orders.filter(o=>JSON.stringify(o).toLowerCase().includes(q)).sort((a,b)=>(a.done-b.done)||a.due.localeCompare(b.due));$('openCount').textContent=orders.filter(o=>!o.done).length;$('dueCount').textContent=orders.filter(o=>state(o)==='due').length;$('lateCount').textContent=orders.filter(o=>state(o)==='late').length;
+$('list').innerHTML=shown.length?shown.map(o=>`<article class="card ${state(o)}"><div class="row"><div class="order">${esc(o.number)}</div><span class="pill ${state(o)}">${label(o)}</span></div><div class="practice">${esc(o.practice)} · ${esc(o.patient)}</div><div class="meta">${esc(o.work)}<br>Fällig: ${new Date(o.due+'T12:00:00').toLocaleDateString('de-DE')}${o.mailSentDate?' · Hinweis gesendet: '+new Date(o.mailSentDate+'T12:00:00').toLocaleDateString('de-DE'):''}${o.notes?'<br>'+esc(o.notes):''}</div><div class="actions"><button onclick="toggleDone('${o.id}')">${o.done?'Wieder öffnen':'✓ Erledigt'}</button><button onclick="editOrder('${o.id}')">Bearbeiten</button>${o.email?`<button class="mail" onclick="sendMail('${o.id}')">✉ Hinweis</button>`:''}<button class="danger" onclick="removeOrder('${o.id}')">Löschen</button></div></article>`).join(''):`<div class="empty"><b>Noch keine Aufträge</b>Tippe oben auf ＋ und lege den ersten Auftrag an.</div>`}
+async function load(quiet=false){try{orders=await api('GET','/api/auftraege');loaded=true;render()}catch(e){if(!quiet)toast('Aufträge konnten nicht geladen werden: '+e.message,true)}}
+function upsertLocal(o){let i=orders.findIndex(x=>x.id===o.id);if(i>=0)orders[i]=o;else orders.push(o);render()}
+async function migrate(){if(localStorage.getItem(MIGRIERT_KEY))return;let alt=[];try{alt=JSON.parse(localStorage.getItem(ALT_KEY)||'[]')}catch(e){}if(!Array.isArray(alt)||!alt.length){localStorage.setItem(MIGRIERT_KEY,today());return}try{let r=await api('POST','/api/auftraege/import',alt);localStorage.setItem(MIGRIERT_KEY,today());if(r.neu||r.fehlerhaft)toast(r.neu+(r.neu===1?' Auftrag':' Aufträge')+' von diesem Gerät übernommen'+(r.fehlerhaft?' ('+r.fehlerhaft+' fehlerhaft)':''),r.fehlerhaft>0)}catch(e){toast('Übernahme der Gerätedaten fehlgeschlagen: '+e.message,true)}}
+function openForm(){orderForm.reset();$('editId').value='';$('formTitle').textContent='Neuen Auftrag anlegen';$('received').value=today();let d=new Date();d.setDate(d.getDate()+7);$('due').value=isoLocal(d);formDialog.showModal()}
 function editOrder(id){let o=orders.find(x=>x.id===id);if(!o)return;$('editId').value=id;['number','practice','patient','work','received','due','email','notes'].forEach(k=>$(k).value=o[k]||'');$('formTitle').textContent='Auftrag bearbeiten';formDialog.showModal()}
-orderForm.onsubmit=e=>{e.preventDefault();let id=$('editId').value;let data={id:id||crypto.randomUUID(),done:false,mailSentDate:'',created:new Date().toISOString()};['number','practice','patient','work','received','due','email','notes'].forEach(k=>data[k]=$(k).value.trim());if(id){let old=orders.find(o=>o.id===id);data.done=old.done;data.created=old.created;data.mailSentDate=old.mailSentDate||'';orders=orders.map(o=>o.id===id?data:o)}else orders.push(data);save();formDialog.close();toast('Auftrag gespeichert')};
-function toggleDone(id){let o=orders.find(x=>x.id===id);o.done=!o.done;save()}
-function removeOrder(id){if(confirm('Diesen Auftrag wirklich löschen?')){orders=orders.filter(o=>o.id!==id);save()}}
-async function sendMail(id,manual=false){let o=orders.find(x=>x.id===id);if(!o.email)return;try{let r=await fetch('/api/hinweis-mail',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({empfaenger:o.email,auftrag:o.number,praxis:o.practice,faellig:new Date(o.due+'T12:00:00').toLocaleDateString('de-DE'),arbeit:o.work})});let d=await r.json();if(!r.ok)throw Error(d.detail||'Versandfehler');o.mailSentDate=today();save();toast('Hinweis-Mail gesendet')}catch(e){toast(e.message,true)}}
-async function checkMails(manual=false){let due=orders.filter(o=>!o.done&&o.email&&o.due<=today()&&(manual||o.mailSentDate!==today()));if(!due.length){toast('Keine fälligen Mail-Hinweise');return}for(let o of due)await sendMail(o.id,manual)}
-function exportCSV(){let rows=[['Auftrag','Praxis','Patient','Arbeit','Eingang','Fällig','Status','E-Mail','Notizen'],...orders.map(o=>[o.number,o.practice,o.patient,o.work,o.received,o.due,label(o),o.email,o.notes])];let csv=rows.map(r=>r.map(v=>'"'+String(v||'').replaceAll('"','""')+'"').join(';')).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download='to-smile-auftraege.csv';a.click()}
-function toast(msg,error=false){let t=$('toast');t.textContent=msg;t.className='toast'+(error?' error':'');t.style.display='block';setTimeout(()=>t.style.display='none',3500)}
-async function checkStatus(){try{let r=await fetch('/api/status');let s=await r.json();$('mailState').textContent=s.mail_aktiv?'● Hinweis-Mail aktiv':'○ Hinweis-Mail nicht verbunden'}catch(e){$('mailState').textContent='○ Status nicht erreichbar'}}
-render();checkStatus();setTimeout(()=>checkMails(false),1500);
+orderForm.onsubmit=async e=>{e.preventDefault();let id=$('editId').value;let old=id&&orders.find(o=>o.id===id);let data={id:id||newId(),done:old?old.done:false,mailSentDate:old?old.mailSentDate:'',created:old?old.created:''};['number','practice','patient','work','received','due','email','notes'].forEach(k=>data[k]=$(k).value.trim());let btn=orderForm.querySelector('button[type=submit]');btn.disabled=true;try{upsertLocal(await api('PUT','/api/auftraege/'+encodeURIComponent(data.id),data));formDialog.close();toast('Auftrag gespeichert')}catch(err){toast('Nicht gespeichert: '+err.message,true)}finally{btn.disabled=false}};
+async function toggleDone(id){let o=orders.find(x=>x.id===id);if(!o)return;try{upsertLocal(await api('PUT','/api/auftraege/'+encodeURIComponent(id),{...o,done:!o.done}))}catch(e){toast('Nicht gespeichert: '+e.message,true)}}
+async function removeOrder(id){if(!confirm('Diesen Auftrag wirklich löschen?'))return;try{await api('DELETE','/api/auftraege/'+encodeURIComponent(id));orders=orders.filter(o=>o.id!==id);render()}catch(e){toast('Nicht gelöscht: '+e.message,true)}}
+async function sendMail(id){try{upsertLocal(await api('POST','/api/auftraege/'+encodeURIComponent(id)+'/hinweis'));toast('Hinweis-Mail gesendet')}catch(e){toast(e.message,true)}}
+async function checkMails(manual=false){try{let r=await api('POST','/api/hinweise/senden'+(manual?'?alle=true':''));if(r.gesendet)await load(true);if(r.fehler.length)toast(r.fehler.length+' Hinweis(e) nicht gesendet: '+r.fehler[0].meldung,true);else if(r.gesendet)toast(r.gesendet+' Hinweis-Mail(s) gesendet');else if(manual)toast('Keine fälligen Mail-Hinweise')}catch(e){if(manual)toast(e.message,true)}}
+function exportCSV(){let rows=[['Auftrag','Praxis','Patient','Arbeit','Eingang','Fällig','Status','E-Mail','Notizen'],...orders.map(o=>[o.number,o.practice,o.patient,o.work,o.received,o.due,label(o),o.email,o.notes])];let csv=rows.map(r=>r.map(v=>'"'+String(v||'').replaceAll('"','""')+'"').join(';')).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv'}));a.download='to-smile-auftraege.csv';a.click()}
+function toast(msg,error=false){let t=$('toast');t.textContent=msg;t.className='toast'+(error?' error':'');t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',4000)}
+async function checkStatus(){try{let s=await api('GET','/api/status');$('mailState').textContent=(s.mail_aktiv?'● Hinweis-Mail aktiv':'○ Hinweis-Mail nicht verbunden')+(s.datenbank_ok?'':' · ⚠ Datenbank nicht erreichbar')}catch(e){$('mailState').textContent='○ Server nicht erreichbar'}}
+setInterval(()=>{if(!formDialog.open&&!document.hidden)load(true)},30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!formDialog.open)load(true)});
+(async()=>{render();checkStatus();await migrate();await load();setTimeout(()=>checkMails(false),1500)})();
 </script></body></html>'''
