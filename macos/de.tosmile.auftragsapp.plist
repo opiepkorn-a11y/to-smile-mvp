@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd-Dienst für die To Smile AuftragsApp (macOS, Mac mini).
+  Vorlage: __APP_DIR__ und __LOG_DIR__ werden von macos/install.sh ersetzt.
+  Installiert nach: ~/Library/LaunchAgents/de.tosmile.auftragsapp.plist
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>de.tosmile.auftragsapp</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__APP_DIR__/macos/start.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__APP_DIR__</string>
+
+    <!-- Beim Anmelden bzw. Hochfahren starten -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Nach Absturz automatisch neu starten -->
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- Mindestens 10 Sekunden zwischen zwei Neustarts -->
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <!-- Als Hintergrunddienst behandeln, nicht drosseln (App Nap) -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
+    <key>StandardOutPath</key>
+    <string>__LOG_DIR__/auftragsapp.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>__LOG_DIR__/auftragsapp-fehler.log</string>
+</dict>
+</plist>
